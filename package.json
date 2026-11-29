@@ -80,7 +80,7 @@
   },
   "dependencies": {
     "@stellar/stellar-base": "^15.0.0",
-    "openpgp": "^6.3.2",
+    "openpgp": "^6.3.3",
     "smol-toml": "^1.7.1"
   },
   "devDependencies": {
