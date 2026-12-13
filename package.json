@@ -98,7 +98,7 @@
     "@yao-pkg/pkg": "^6.26.1",
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
-    "fake-indexeddb": "^6.2.8",
+    "fake-indexeddb": "^6.2.9",
     "fast-xml-parser": "^5.12.1",
     "prettier": "^3.10.1",
     "semantic-release": "^26.0.1",
