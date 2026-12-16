@@ -87,9 +87,25 @@ cat stellar.toml | stellar-toml-lint -
 | `-q, --quiet`        | Show errors only                                                 |
 | `--show-help-urls`   | Print the spec link for each finding                             |
 | `--list-rules`       | Print every rule and exit                                        |
-| `--no-suggestions`   | Hide diagnostic suggestions in the output |
+| `--no-suggestions`   | Hide diagnostic suggestions in the output                        |
 
 Exit codes: **0** no errors, **1** problems found, **2** bad usage or I/O failure.
+
+### Horizon verification commands
+
+```bash
+# Compare getFeeStats / getVersionInfo across Soroban RPC providers
+stellar-toml-lint audit-rpc-feestats --urls https://rpc-a.example,https://rpc-b.example --format md
+
+# Watch privileged account effects (use --once for cron/CI)
+stellar-toml-lint watch-effects --domain example.com --once --cursor-file .effects-cursor.json
+
+# Provision a guarded Testnet or Futurenet sandbox account
+stellar-toml-lint sandbox provision --network testnet --set-home-domain sandbox.example.com
+
+# Verify a history archive ledger header hash chain
+stellar-toml-lint verify-ledger-chain --file ledger-001.xdr.gz
+```
 
 ## In CI
 

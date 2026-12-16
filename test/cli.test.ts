@@ -63,6 +63,14 @@ describe('cli', () => {
     expect(code).toBe(0);
     expect(stdout).toContain('USAGE');
     expect(stdout).toContain('EXIT CODES');
+    expect(stdout).toContain('audit-rpc-feestats');
+    expect(stdout).toContain('verify-ledger-chain');
+  });
+
+  it('refuses a sandbox request for Public Mainnet at the CLI layer', async () => {
+    const { code, stderr } = await cli(['sandbox', 'provision', '--network', 'mainnet']);
+    expect(code).toBe(2);
+    expect(stderr).toContain('MainnetSafetyGuardError');
   });
 
   it('prints the version', async () => {
