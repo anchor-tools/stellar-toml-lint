@@ -21,6 +21,10 @@ function jsonResponse(value: unknown, status = 200): Response {
   });
 }
 
+function isFriendbotRequest(url: string): boolean {
+  return new URL(url).hostname === 'friendbot.test';
+}
+
 describe('Mainnet safety guard and network resolution', () => {
   it('rejects Public Mainnet passphrases and aliases', () => {
     for (const value of [
@@ -92,7 +96,7 @@ describe('FriendbotSandboxHarness', () => {
         ...(typeof init?.body === 'string' ? { body: init.body } : {}),
       });
 
-      if (url.startsWith('https://friendbot.test')) {
+      if (isFriendbotRequest(url)) {
         friendbotAttempts++;
         if (friendbotAttempts === 1) return jsonResponse({ detail: 'try again' }, 500);
         return jsonResponse({ funded: true });
@@ -205,7 +209,7 @@ describe('FriendbotSandboxHarness', () => {
       horizonUrl: 'https://horizon.test',
       fetchImpl: (async (input: string | URL | Request) => {
         const url = String(input);
-        if (url.startsWith('https://friendbot.test')) return jsonResponse({ ok: true });
+        if (isFriendbotRequest(url)) return jsonResponse({ ok: true });
         throw new Error(`unexpected ${url}`);
       }) as typeof fetch,
     });
@@ -219,7 +223,7 @@ describe('FriendbotSandboxHarness', () => {
     let setupOps = 0;
     const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
-      if (url.startsWith('https://friendbot.test')) return jsonResponse({ ok: true });
+      if (isFriendbotRequest(url)) return jsonResponse({ ok: true });
       if (url.startsWith('https://horizon.test/accounts/')) return jsonResponse({ sequence: '7' });
       if (url === 'https://horizon.test/transactions') {
         const body = new URLSearchParams(String(init?.body));
@@ -303,7 +307,7 @@ describe('FriendbotSandboxHarness', () => {
       horizonUrl: 'https://horizon.test',
       fetchImpl: (async (input) => {
         const url = String(input);
-        if (url.startsWith('https://friendbot.test')) return jsonResponse({ ok: true });
+        if (isFriendbotRequest(url)) return jsonResponse({ ok: true });
         return new Response('missing', { status: 404 });
       }) as typeof fetch,
     });
@@ -317,7 +321,7 @@ describe('FriendbotSandboxHarness', () => {
       horizonUrl: 'https://horizon.test',
       fetchImpl: (async (input) => {
         const url = String(input);
-        if (url.startsWith('https://friendbot.test')) return jsonResponse({ ok: true });
+        if (isFriendbotRequest(url)) return jsonResponse({ ok: true });
         return jsonResponse({ sequence: 'nope' });
       }) as typeof fetch,
     });
@@ -331,7 +335,7 @@ describe('FriendbotSandboxHarness', () => {
       horizonUrl: 'https://horizon.test',
       fetchImpl: (async (input) => {
         const url = String(input);
-        if (url.startsWith('https://friendbot.test')) return jsonResponse({ ok: true });
+        if (isFriendbotRequest(url)) return jsonResponse({ ok: true });
         if (url.startsWith('https://horizon.test/accounts/'))
           return jsonResponse({ sequence: '1' });
         return new Response('boom', { status: 400 });
@@ -347,7 +351,7 @@ describe('FriendbotSandboxHarness', () => {
       horizonUrl: 'https://horizon.test',
       fetchImpl: (async (input) => {
         const url = String(input);
-        if (url.startsWith('https://friendbot.test')) return jsonResponse({ ok: true });
+        if (isFriendbotRequest(url)) return jsonResponse({ ok: true });
         if (url.startsWith('https://horizon.test/accounts/'))
           return jsonResponse({ sequence: '1' });
         return jsonResponse({ result: 'ok' });
@@ -365,7 +369,7 @@ describe('FriendbotSandboxHarness', () => {
       horizonUrl: 'https://horizon.test',
       fetchImpl: (async (input) => {
         const url = String(input);
-        if (url.startsWith('https://friendbot.test')) return jsonResponse({ ok: true });
+        if (isFriendbotRequest(url)) return jsonResponse({ ok: true });
         return jsonResponse(null);
       }) as typeof fetch,
     });
@@ -379,7 +383,7 @@ describe('FriendbotSandboxHarness', () => {
     let transactionCalls = 0;
     const fetchImpl = (async (input: string | URL | Request) => {
       const url = String(input);
-      if (url.startsWith('https://friendbot.test')) return jsonResponse({ ok: true });
+      if (isFriendbotRequest(url)) return jsonResponse({ ok: true });
       if (url.startsWith('https://horizon.test/accounts/')) return jsonResponse({ sequence: '1' });
       transactionCalls++;
       if (transactionCalls === 1) return jsonResponse({ hash: 'setup' });

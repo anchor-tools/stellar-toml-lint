@@ -673,7 +673,7 @@ function errorMessage(error: unknown): string {
 }
 
 function escapeCell(value: string): string {
-  return value.replace(/\|/g, '\\|').replace(/\n/g, ' ');
+  return value.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\n/g, ' ');
 }
 
 /** Multi-provider compatibility and fee-percentile comparison table in Markdown. */
