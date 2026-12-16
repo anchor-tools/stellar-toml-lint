@@ -11,7 +11,7 @@ import {
 } from '../predicates.js';
 
 /** Reads the `[DOCUMENTATION]` table, or `undefined` if absent/malformed. */
-function documentationOf(doc: Record<string, unknown>): Record<string, unknown> | undefined {
+export function documentationOf(doc: Record<string, unknown>): Record<string, unknown> | undefined {
   const table = doc.DOCUMENTATION;
   if (typeof table !== 'object' || table === null || Array.isArray(table)) return undefined;
   return table as Record<string, unknown>;
@@ -263,6 +263,7 @@ export const documentationRules: Rule[] = [
         suggestion: digits
           ? `Use a leading + and digits only, e.g. "+${digits}".`
           : 'Use a leading + followed by country code and number, e.g. "+14155552671".',
+        ...(isE164(`+${digits}`) ? { fix: { value: `+${digits}` } } : {}),
       });
     },
   },
@@ -276,7 +277,9 @@ export const documentationRules: Rule[] = [
       const documentation = documentationOf(ctx.doc);
       if (!documentation) return;
 
-      for (const field of ['ORG_TWITTER', 'ORG_GITHUB', 'ORG_KEYBASE']) {
+      // ORG_GITHUB is deliberately absent: a github.com profile URL is an
+      // accepted form, so `general/invalid-github-handle` owns that field.
+      for (const field of ['ORG_TWITTER', 'ORG_KEYBASE']) {
         const value = documentation[field];
         if (!isString(value)) continue;
 
@@ -290,6 +293,7 @@ export const documentationRules: Rule[] = [
             position: ctx.locate(`DOCUMENTATION.${field}`),
             helpUri: specUrl('organization-documentation'),
             suggestion: `Use the bare handle, e.g. "${handle}".`,
+            fix: { value: handle },
           });
         } else if (value.startsWith('@')) {
           ctx.report({
@@ -300,37 +304,40 @@ export const documentationRules: Rule[] = [
             position: ctx.locate(`DOCUMENTATION.${field}`),
             helpUri: specUrl('organization-documentation'),
             suggestion: `Use "${value.slice(1)}".`,
+            fix: { value: value.slice(1) },
           });
         }
       }
     },
   },
 
-    {
-      id: 'documentation/license-number-without-authority',
-      category: 'documentation',
-      severity: 'warning',
-      description: 'ORG_LICENSE_NUMBER requires ORG_LICENSING_AUTHORITY',
-      run(ctx) {
-        const documentation = documentationOf(ctx.doc);
-        if (!documentation) return;
+  {
+    id: 'documentation/license-number-without-authority',
+    category: 'documentation',
+    severity: 'warning',
+    description: 'ORG_LICENSE_NUMBER requires ORG_LICENSING_AUTHORITY',
+    run(ctx) {
+      const documentation = documentationOf(ctx.doc);
+      if (!documentation) return;
 
-        const licenseNumber = documentation.ORG_LICENSE_NUMBER;
-        const licensingAuthority = documentation.ORG_LICENSING_AUTHORITY;
+      const licenseNumber = documentation.ORG_LICENSE_NUMBER;
+      const licensingAuthority = documentation.ORG_LICENSING_AUTHORITY;
 
-        if (licenseNumber !== undefined && licensingAuthority === undefined) {
-          ctx.report({
-            rule: 'documentation/license-number-without-authority',
-            category: 'documentation',
-            message: 'ORG_LICENSE_NUMBER is set without ORG_LICENSING_AUTHORITY, making the license unverifiable',
-            path: 'ORG_LICENSE_NUMBER',
-            position: ctx.locate('ORG_LICENSE_NUMBER'),
-            helpUri: specUrl('organization-documentation'),
-            suggestion: 'Add ORG_LICENSING_AUTHORITY to specify the licensing authority, or remove ORG_LICENSE_NUMBER.',
-          });
-        }
+      if (licenseNumber !== undefined && licensingAuthority === undefined) {
+        ctx.report({
+          rule: 'documentation/license-number-without-authority',
+          category: 'documentation',
+          message:
+            'ORG_LICENSE_NUMBER is set without ORG_LICENSING_AUTHORITY, making the license unverifiable',
+          path: 'ORG_LICENSE_NUMBER',
+          position: ctx.locate('ORG_LICENSE_NUMBER'),
+          helpUri: specUrl('organization-documentation'),
+          suggestion:
+            'Add ORG_LICENSING_AUTHORITY to specify the licensing authority, or remove ORG_LICENSE_NUMBER.',
+        });
       }
     },
+  },
   {
     id: 'documentation/unknown-field',
     category: 'documentation',
