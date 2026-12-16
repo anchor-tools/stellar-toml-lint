@@ -10,7 +10,24 @@ import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { parse as parseToml } from 'smol-toml';
 import { createReadStream, watch } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import process from 'node:process';
+import {
+  HorizonEffectsWatchdog,
+  FileCursorStore,
+  IncidentWebhookDispatcher as EffectsIncidentWebhookDispatcher,
+} from './horizon/effectsWatchdog.js';
+import {
+  FriendbotSandboxHarness,
+  MainnetSafetyGuardError,
+  resolveSandboxNetwork,
+} from './horizon/friendbotSandbox.js';
+import { LedgerHashChainVerifier } from './horizon/ledgerHashChainVerifier.js';
+import {
+  RpcFeeVersionMatrixTester,
+  renderFeeVersionJson,
+  renderFeeVersionMarkdown,
+} from './horizon/rpcFeeVersionTester.js';
 import { assertKnownRule, loadConfig } from './config.js';
 import { loadPluginRules } from './engine/ruleLoader.js';
 import { lint, lintDomain, finalize, followTomlPointers } from './lint.js';
@@ -815,7 +832,24 @@ EXAMPLES
   stellar-toml-lint --sort-keys                    # apply it
   stellar-toml-lint public/.well-known/stellar.toml --check-network \\\\
     --mock-fixtures ./test/fixtures/network
+
+HORIZON COMMANDS
+  stellar-toml-lint audit-rpc-feestats --urls <u1,u2>
+                          Compare getFeeStats and getVersionInfo across RPC providers
+  stellar-toml-lint watch-effects --domain <domain> [--once]
+                          Watch privileged accounts for governance changes
+  stellar-toml-lint sandbox provision --network testnet|futurenet
+                          Fund an ephemeral Friendbot sandbox account
+  stellar-toml-lint verify-ledger-chain --file <ledger.xdr.gz>
+                          Verify LedgerHeaderHistoryEntry hash-chain continuity
 `;
+
+const SUBCOMMANDS = new Set([
+  'audit-rpc-feestats',
+  'watch-effects',
+  'sandbox',
+  'verify-ledger-chain',
+]);
 
 /** Opt-in audits that run on the parsed document, on top of the standard rules. */
 async function runExtraAudits(
@@ -3804,6 +3838,19 @@ async function ciScorecardCommand(args: string[]): Promise<number> {
 }
 
 async function main(argv: string[]): Promise<number> {
+  if (argv[0] !== undefined && SUBCOMMANDS.has(argv[0])) {
+    try {
+      return await runSubcommand(argv[0], argv.slice(1));
+    } catch (error) {
+      const text =
+        error instanceof MainnetSafetyGuardError
+          ? `${error.name}: ${error.message}`
+          : message(error);
+      process.stderr.write(`${text}\n`);
+      return 2;
+    }
+  }
+
   if (argv[0] === 'test-kms-signer') {
     try {
       return await runKmsSignerCommand(argv.slice(1));
@@ -5169,6 +5216,242 @@ function parseArgs(argv: string[]): Cli | 'handled' {
   }
 
   return cli;
+}
+
+interface SubcommandArgs {
+  values: Map<string, string>;
+  booleans: Set<string>;
+  positionals: string[];
+}
+
+function parseSubcommandArgs(
+  argv: string[],
+  valueFlags: string[],
+  booleanFlags: string[] = [],
+): SubcommandArgs {
+  const values = new Map<string, string>();
+  const booleans = new Set<string>();
+  const positionals: string[] = [];
+  const valueSet = new Set(valueFlags);
+  const booleanSet = new Set(booleanFlags);
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] as string;
+    if (booleanSet.has(arg)) {
+      booleans.add(arg);
+      continue;
+    }
+    if (valueSet.has(arg)) {
+      values.set(arg, requireValue(argv, ++i, arg));
+      continue;
+    }
+    if (arg.startsWith('-')) throw new Error(`Unknown option "${arg}".`);
+    positionals.push(arg);
+  }
+  return { values, booleans, positionals };
+}
+
+async function runSubcommand(command: string, argv: string[]): Promise<number> {
+  switch (command) {
+    case 'audit-rpc-feestats':
+      return runAuditRpcFeeStats(argv);
+    case 'watch-effects':
+      return runWatchEffects(argv);
+    case 'sandbox':
+      return runSandbox(argv);
+    case 'verify-ledger-chain':
+      return runVerifyLedgerChain(argv);
+    default:
+      throw new Error(`Unknown command "${command}".`);
+  }
+}
+
+async function runAuditRpcFeeStats(argv: string[]): Promise<number> {
+  const args = parseSubcommandArgs(argv, [
+    '--urls',
+    '--format',
+    '--stellar-toml',
+    '--min-protocol',
+  ]);
+  const rawUrls = args.values.get('--urls');
+  if (!rawUrls) throw new Error('audit-rpc-feestats requires --urls <u1,u2>.');
+  const urls = rawUrls
+    .split(',')
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+  if (urls.length === 0) throw new Error('--urls must contain at least one URL.');
+
+  const format = args.values.get('--format') ?? 'md';
+  if (format !== 'md' && format !== 'markdown' && format !== 'json') {
+    throw new Error(`Unknown format "${format}". Expected md or json.`);
+  }
+
+  const stellarTomlPath = args.values.get('--stellar-toml');
+  const stellarToml = stellarTomlPath ? await readFile(stellarTomlPath, 'utf8') : undefined;
+  const minProtocolRaw = args.values.get('--min-protocol');
+  let minProtocolVersion: number | undefined;
+  if (minProtocolRaw !== undefined) {
+    const parsed = Number(minProtocolRaw);
+    if (!Number.isInteger(parsed) || parsed < 0) {
+      throw new Error('--min-protocol expects a non-negative integer.');
+    }
+    minProtocolVersion = parsed;
+  }
+
+  const report = await new RpcFeeVersionMatrixTester().run(urls, {
+    ...(stellarToml !== undefined ? { stellarToml } : {}),
+    ...(minProtocolVersion !== undefined ? { minProtocolVersion } : {}),
+  });
+  process.stdout.write(
+    format === 'json' ? renderFeeVersionJson(report) : renderFeeVersionMarkdown(report),
+  );
+  return report.ok ? 0 : 1;
+}
+
+async function runWatchEffects(argv: string[]): Promise<number> {
+  const args = parseSubcommandArgs(
+    argv,
+    ['--domain', '--horizon', '--cursor-file', '--webhook', '--limit'],
+    ['--once'],
+  );
+  const domain = args.values.get('--domain');
+  if (!domain) throw new Error('watch-effects requires --domain <domain>.');
+  const host = domain.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  const tomlUrl = `https://${host}/.well-known/stellar.toml`;
+  const response = await fetch(tomlUrl);
+  if (!response.ok) {
+    throw new Error(`${tomlUrl} returned HTTP ${response.status}`);
+  }
+  const stellarToml = await response.text();
+
+  const limitRaw = args.values.get('--limit');
+  let pollLimit = 200;
+  if (limitRaw !== undefined) {
+    const parsed = Number(limitRaw);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      throw new Error('--limit expects a positive integer.');
+    }
+    pollLimit = parsed;
+  }
+
+  const cursorFile =
+    args.values.get('--cursor-file') ?? join(tmpdir(), 'stellar-toml-lint-effects-cursor.json');
+  const webhook = args.values.get('--webhook');
+  const horizonUrl = args.values.get('--horizon');
+  const watchdog = new HorizonEffectsWatchdog(stellarToml, {
+    ...(horizonUrl ? { horizonUrl } : {}),
+    cursorStore: new FileCursorStore(cursorFile),
+    ...(webhook ? { dispatcher: new EffectsIncidentWebhookDispatcher(webhook) } : {}),
+    pollLimit,
+  });
+
+  if (args.booleans.has('--once')) {
+    const result = await watchdog.pollOnce();
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return result.ok ? 0 : 1;
+  }
+
+  const controller = new AbortController();
+  const stop = (): void => controller.abort();
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  try {
+    const result = await watchdog.watch(controller.signal);
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return result.ok ? 0 : 1;
+  } finally {
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
+  }
+}
+
+async function runSandbox(argv: string[]): Promise<number> {
+  if (argv[0] !== 'provision') {
+    throw new Error('Unknown sandbox command. Use: sandbox provision --network testnet|futurenet.');
+  }
+  const args = parseSubcommandArgs(
+    argv.slice(1),
+    [
+      '--network',
+      '--network-passphrase',
+      '--set-home-domain',
+      '--signers',
+      '--merge-to',
+      '--friendbot-url',
+      '--horizon-url',
+    ],
+    ['--memo-required', '--no-toml', '--teardown'],
+  );
+
+  const networkInput = args.values.get('--network');
+  const passphraseInput = args.values.get('--network-passphrase');
+  // Guard at the CLI layer as well as inside the harness constructor.
+  const network = resolveSandboxNetwork({
+    ...(networkInput !== undefined ? { network: networkInput } : {}),
+    ...(passphraseInput !== undefined ? { networkPassphrase: passphraseInput } : {}),
+  });
+
+  const friendbotUrl = args.values.get('--friendbot-url');
+  const horizonUrl = args.values.get('--horizon-url');
+  const harness = new FriendbotSandboxHarness({
+    network,
+    ...(passphraseInput !== undefined ? { networkPassphrase: passphraseInput } : {}),
+    ...(friendbotUrl ? { friendbotUrl } : {}),
+    ...(horizonUrl ? { horizonUrl } : {}),
+  });
+
+  const signersRaw = args.values.get('--signers');
+  const signers = signersRaw
+    ? signersRaw
+        .split(',')
+        .map((value) => value.trim())
+        .filter((value) => value.length > 0)
+    : [];
+  const homeDomain = args.values.get('--set-home-domain');
+  const mergeDestination = args.values.get('--merge-to');
+  const result = await harness.provision({
+    ...(homeDomain ? { homeDomain } : {}),
+    ...(mergeDestination ? { mergeDestination } : {}),
+    ...(args.booleans.has('--memo-required') ? { setMemoRequired: true } : {}),
+    ...(args.booleans.has('--no-toml') ? { writeStellarToml: false } : {}),
+    signers,
+  });
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+
+  if (args.booleans.has('--teardown')) {
+    const teardown = await harness.teardown();
+    process.stdout.write(`${JSON.stringify({ teardown }, null, 2)}\n`);
+  }
+  return 0;
+}
+
+async function runVerifyLedgerChain(argv: string[]): Promise<number> {
+  const args = parseSubcommandArgs(argv, ['--file', '--format']);
+  const file = args.values.get('--file');
+  if (!file) throw new Error('verify-ledger-chain requires --file <ledger.xdr.gz>.');
+  const format = args.values.get('--format') ?? 'text';
+  if (format !== 'text' && format !== 'json') {
+    throw new Error(`Unknown format "${format}". Expected text or json.`);
+  }
+
+  const report = await new LedgerHashChainVerifier().verifyFile(file);
+  if (format === 'json') {
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  } else {
+    const lines = [
+      `Ledger chain: ${report.ok ? 'PASS' : 'FAIL'}`,
+      `Checked ${report.entriesChecked} entries${
+        report.firstLedgerSeq !== undefined && report.lastLedgerSeq !== undefined
+          ? ` (ledger ${report.firstLedgerSeq}..${report.lastLedgerSeq})`
+          : ''
+      }`,
+    ];
+    for (const issue of report.issues) {
+      lines.push(`- [${issue.kind}] ${issue.message}`);
+    }
+    process.stdout.write(`${lines.join('\n')}\n`);
+  }
+  return report.ok ? 0 : 1;
 }
 
 function requireValue(argv: string[], index: number, flag: string): string {

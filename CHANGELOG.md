@@ -9,6 +9,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `RpcFeeVersionMatrixTester` and `audit-rpc-feestats` command for Soroban RPC
+  `getFeeStats` / `getVersionInfo` compatibility and fee-percentile validation across providers.
+- `HorizonEffectsWatchdog` and `watch-effects` command with severity classification, durable
+  paging-token cursors, and incident webhook dispatch for privileged account effects.
+- `FriendbotSandboxHarness` and `sandbox provision` command for guarded Testnet/Futurenet
+  ephemeral sandbox accounts, setup operations, stellar.toml generation, and teardown.
+- `LedgerHashChainVerifier` and `verify-ledger-chain` command for RFC 5531 record-marked
+  `LedgerHeaderHistoryEntry` XDR hash-chain continuity checks.
+
 - `--verify-por-feed` / `stellar-toml-lint verify-por-feed --domain <domain>`
   (`src/bridges/chainlinkPorVerifier.ts`): validates Chainlink Proof of Reserve feeds declared in
   `[DOCUMENTATION.PROOF_OF_RESERVES]` or `CURRENCIES[].chainlink_por` (`por/invalid-feed`) and, under

@@ -70,6 +70,14 @@ describe('cli', () => {
     expect(stdout).toContain('--soroban-rpc');
     expect(stdout).toContain('checkstyle');
     expect(stdout).toContain('verify-archive-gpg');
+    expect(stdout).toContain('audit-rpc-feestats');
+    expect(stdout).toContain('verify-ledger-chain');
+  });
+
+  it('refuses a sandbox request for Public Mainnet at the CLI layer', async () => {
+    const { code, stderr } = await cli(['sandbox', 'provision', '--network', 'mainnet']);
+    expect(code).toBe(2);
+    expect(stderr).toContain('MainnetSafetyGuardError');
   });
 
   it('validates the required archive GPG command arguments', async () => {

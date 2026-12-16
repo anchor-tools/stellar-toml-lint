@@ -275,6 +275,22 @@ and only `--write` changes the file. `--split` instead emits modular partials gr
 Every flag above takes precedence over the [configuration file](#configuration-file), and
 `--preset` — being a flag — takes precedence over it too.
 
+### Horizon verification commands
+
+```bash
+# Compare getFeeStats / getVersionInfo across Soroban RPC providers
+stellar-toml-lint audit-rpc-feestats --urls https://rpc-a.example,https://rpc-b.example --format md
+
+# Watch privileged account effects (use --once for cron/CI)
+stellar-toml-lint watch-effects --domain example.com --once --cursor-file .effects-cursor.json
+
+# Provision a guarded Testnet or Futurenet sandbox account
+stellar-toml-lint sandbox provision --network testnet --set-home-domain sandbox.example.com
+
+# Verify a history archive ledger header hash chain
+stellar-toml-lint verify-ledger-chain --file ledger-001.xdr.gz
+```
+
 ### OpenTelemetry trace context audit
 
 Run `stellar-toml-lint --audit-opentelemetry stellar.toml` to probe each declared

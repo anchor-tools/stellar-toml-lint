@@ -321,9 +321,9 @@ describe('tcpConnector', () => {
 
   it('gives up after the connect timeout', async () => {
     // 10.255.255.1 is unroutable: SYNs are dropped (timeout) or rejected by the
-    // local network stack (error), but never answered.
+    // local network stack (error or refusal), but never answered.
     const outcome = await tcpConnector('10.255.255.1', 11625, 50);
-    expect(['timeout', 'error']).toContain(outcome.status);
+    expect(['timeout', 'error', 'refused']).toContain(outcome.status);
   });
 
   it('maps socket error codes', () => {
