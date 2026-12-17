@@ -24,6 +24,7 @@ import {
 import { generateOpenApiSpec } from './generators/openapi.js';
 import { deliverWebhooks, isSupportedWebhookUrl } from './reporters/webhook.js';
 import { runDashboard, supportsDashboard } from './ui/dashboard.js';
+import { runClockSkewCli } from './resilience/clockSkewAuditor.js';
 import type { LintResult, RuleOverrides, Severity } from './types.js';
 
 const VERSION = '0.1.0';
@@ -59,6 +60,8 @@ Validate a Stellar Info File (stellar.toml) against SEP-1 — offline.
 USAGE
   stellar-toml-lint [file...]            Lint local files (default: ./stellar.toml)
   stellar-toml-lint --domain <domain>    Fetch and lint https://<domain>/.well-known/stellar.toml
+  stellar-toml-lint audit-clock-skew --domain <domain>
+                                         Audit server clock drift and SEP-10 windows
   cat stellar.toml | stellar-toml-lint - Lint stdin
 
 OPTIONS
@@ -101,6 +104,7 @@ EXAMPLES
 `;
 
 async function main(argv: string[]): Promise<number> {
+  if (argv[0] === 'audit-clock-skew') return runClockSkewCli(argv.slice(1));
   let cli: Cli;
   try {
     const parsed = parseArgs(argv);
