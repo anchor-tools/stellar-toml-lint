@@ -834,6 +834,7 @@ EXAMPLES
     --mock-fixtures ./test/fixtures/network
 
 HORIZON COMMANDS
+  stellar-toml-lint audit-reserves --account <pubkey> [--format json]
   stellar-toml-lint audit-rpc-feestats --urls <u1,u2>
                           Compare getFeeStats and getVersionInfo across RPC providers
   stellar-toml-lint audit-horizon-assets <stellar.toml>
@@ -848,6 +849,7 @@ HORIZON COMMANDS
 `;
 
 const SUBCOMMANDS = new Set([
+  'audit-reserves',
   'audit-rpc-feestats',
   'audit-horizon-assets',
   'watch-effects',
@@ -5259,6 +5261,44 @@ function parseSubcommandArgs(
 
 async function runSubcommand(command: string, argv: string[]): Promise<number> {
   switch (command) {
+    case 'audit-reserves': {
+      const { ReserveBreakdownCalculator } = await import('./horizon/reserveCalculator.js');
+      const args = parseSubcommandArgs(argv, [
+        '--account',
+        '--horizon',
+        '--safety-stroops',
+        '--warn-at',
+        '--format',
+      ]);
+      const id = args.values.get('--account');
+      const file = args.positionals[0];
+      const ids = id ? [id] : file ? parseToml(await readFile(file, 'utf8')).ACCOUNTS : undefined;
+      if (!Array.isArray(ids) || !ids.length || !ids.every((v) => typeof v === 'string'))
+        throw new Error('Supply --account or a stellar.toml with ACCOUNTS');
+      const safety = BigInt(args.values.get('--safety-stroops') ?? '10000000'),
+        limit = Number(args.values.get('--warn-at') ?? 950);
+      if (safety < 0n || !Number.isInteger(limit) || limit < 1 || limit > 1000)
+        throw new Error('Invalid reserve warning limits');
+      const rows = await new ReserveBreakdownCalculator(
+        args.values.get('--horizon'),
+        safety,
+        limit,
+      ).run(ids as string[]);
+      const json = JSON.stringify(rows, (_, value) =>
+        typeof value === 'bigint' ? value.toString() : value,
+      );
+      if (args.values.get('--format') === 'json') process.stdout.write(json + '\n');
+      else {
+        process.stdout.write('XLM reserve breakdown (stroops)' + '\n');
+        for (const row of rows) {
+          for (const [label, value] of Object.entries(row)) {
+            process.stdout.write(label.padEnd(16) + ' | ' + String(value) + '\n');
+          }
+          process.stdout.write('\n');
+        }
+      }
+      return rows.some((row) => row.warnings.length) ? 1 : 0;
+    }
     case 'audit-rpc-feestats':
       return runAuditRpcFeeStats(argv);
     case 'audit-horizon-assets': {
