@@ -1912,3 +1912,51 @@ export type {
   VerifyAttestationInput,
   VerifyAttestationResult,
 } from './analytics/signedAttestation.js';
+export {
+  escapeHclString,
+  extractHostingInfo,
+  TerraformHclGenerator,
+  validateHclSyntax,
+} from './generators/terraformHcl.js';
+export type {
+  ExtractedTomlHostingInfo,
+  HclSanityCheckResult,
+  TerraformCloudProvider,
+  TerraformHclOptions,
+  TerraformHclResult,
+} from './generators/terraformHcl.js';
+export {
+  JSON_RPC_INTERNAL_ERROR,
+  JSON_RPC_INVALID_PARAMS,
+  JSON_RPC_INVALID_REQUEST,
+  JSON_RPC_METHOD_NOT_FOUND,
+  JSON_RPC_PARSE_ERROR,
+  JsonRpcLintServer,
+  RPC_METHODS,
+} from './rpc/jsonRpcServer.js';
+export type {
+  JsonRpcErrorObject,
+  JsonRpcRequest,
+  JsonRpcResponse,
+  JsonRpcServerOptions,
+} from './rpc/jsonRpcServer.js';
+export { ApiCollectionExporter } from './generators/apiCollection.js';
+export type {
+  ApiCollectionOptions,
+  BrunoWorkspace,
+  CollectionFormat,
+  PostmanCollectionV21,
+  PostmanEvent,
+  PostmanFolderItem,
+  PostmanRequestItem,
+  PostmanVariable,
+} from './generators/apiCollection.js';
+export { APPLE_AASA_MAX_BYTES, MobileDeepLinkVerifier } from './network/mobileDeepLinkVerifier.js';
+export type {
+  DeepLinkDiagnostic,
+  DeepLinkFetchFn,
+  DeepLinkFetchResponse,
+  DeepLinkPlatform,
+  DeepLinkVerificationResult,
+  MobileDeepLinkVerifierOptions,
+} from './network/mobileDeepLinkVerifier.js';

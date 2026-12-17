@@ -24,6 +24,10 @@ import {
 } from './horizon/friendbotSandbox.js';
 import { LedgerHashChainVerifier } from './horizon/ledgerHashChainVerifier.js';
 import { BunCompatibilityVerifier, renderBunReport } from './runtime/bunVerifier.js';
+import { TerraformHclGenerator, type TerraformCloudProvider } from './generators/terraformHcl.js';
+import { JsonRpcLintServer } from './rpc/jsonRpcServer.js';
+import { ApiCollectionExporter, type CollectionFormat } from './generators/apiCollection.js';
+import { MobileDeepLinkVerifier } from './network/mobileDeepLinkVerifier.js';
 import { TomlTimelineForensics, type TimelineFormat } from './analytics/timelineForensics.js';
 import {
   DifferentialPrivacyAggregator,
@@ -4072,6 +4076,10 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'init-ci') return initCiCommand(argv.slice(1));
   if (argv[0] === 'ci-report') return ciReportCommand(argv.slice(1));
   if (argv[0] === 'ci-scorecard') return ciScorecardCommand(argv.slice(1));
+  if (argv[0] === 'generate-terraform') return generateTerraformCommand(argv.slice(1));
+  if (argv[0] === 'generate-collection') return generateCollectionCommand(argv.slice(1));
+  if (argv[0] === 'verify-deeplinks') return verifyDeepLinksCommand(argv.slice(1));
+  if (argv.includes('--serve-rpc')) return serveRpcCommand(argv);
   if (argv[0] === 'audit-validator-rotation') return auditValidatorRotationCommand(argv.slice(1));
   if (argv[0] === 'verify-rate-headers') return verifyRateHeadersCommand(argv.slice(1));
   if (argv[0] === 'audit-flood-policy') return auditFloodPolicyCommand(argv.slice(1));
@@ -6413,4 +6421,192 @@ async function runAttestSubcommand(argv: string[]): Promise<number> {
   }
 
   throw new Error(`Unknown attest action "${action ?? ''}". Expected sign or verify.`);
+}
+
+async function generateTerraformCommand(args: string[]): Promise<number> {
+  let tomlPath: string | undefined;
+  let provider: TerraformCloudProvider = 'aws';
+  let outPath: string | undefined;
+  let domain: string | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--provider' && args[i + 1]) {
+      const val = args[++i]!;
+      if (val !== 'aws' && val !== 'cloudflare' && val !== 'gcp') {
+        process.stderr.write(
+          `Error: Unsupported provider "${val}". Expected aws, cloudflare, or gcp.\n`,
+        );
+        return 2;
+      }
+      provider = val;
+    } else if (arg === '--out' && args[i + 1]) {
+      outPath = args[++i];
+    } else if (arg === '--domain' && args[i + 1]) {
+      domain = args[++i];
+    } else if (!arg.startsWith('-') && !tomlPath) {
+      tomlPath = arg;
+    }
+  }
+
+  if (!tomlPath) {
+    process.stderr.write(
+      'Usage: stellar-toml-lint generate-terraform <stellar.toml> --provider <aws|cloudflare|gcp> [--out <file>]\n',
+    );
+    return 2;
+  }
+
+  const source = await readFile(tomlPath, 'utf8');
+  const generator = new TerraformHclGenerator();
+  const result = generator.generateFromToml(source, { provider, domain });
+
+  if (outPath) {
+    await mkdir(dirname(resolve(outPath)), { recursive: true });
+    await writeFile(outPath, result.hcl, 'utf8');
+    process.stdout.write(`Wrote Terraform HCL (${provider}) to ${outPath}\n`);
+  } else {
+    process.stdout.write(result.hcl);
+  }
+  return result.sanityCheck.valid ? 0 : 1;
+}
+
+async function serveRpcCommand(args: string[]): Promise<number> {
+  let port = 8787;
+  let host = '127.0.0.1';
+  let bearerToken: string | undefined;
+  let maxBodyBytes: number | undefined;
+  let maxBatchSize: number | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--port' && args[i + 1]) {
+      port = Number(args[++i]);
+    } else if (arg === '--host' && args[i + 1]) {
+      host = args[++i]!;
+    } else if (arg === '--token' && args[i + 1]) {
+      bearerToken = args[++i];
+    } else if (arg === '--max-body-bytes' && args[i + 1]) {
+      maxBodyBytes = Number(args[++i]);
+    } else if (arg === '--max-batch-size' && args[i + 1]) {
+      maxBatchSize = Number(args[++i]);
+    }
+  }
+
+  const server = new JsonRpcLintServer({
+    host,
+    port,
+    bearerToken,
+    maxBodyBytes,
+    maxBatchSize,
+  });
+  const bound = await server.start();
+  process.stdout.write(
+    `stellar-toml-lint JSON-RPC 2.0 server listening on http://${bound.host}:${bound.port}\n`,
+  );
+
+  return new Promise<number>((resolveExit) => {
+    const shutdown = () => {
+      void server.stop().then(() => resolveExit(0));
+    };
+    process.once('SIGINT', shutdown);
+    process.once('SIGTERM', shutdown);
+  });
+}
+
+async function generateCollectionCommand(args: string[]): Promise<number> {
+  let tomlPath: string | undefined;
+  let format: CollectionFormat = 'postman';
+  let outPath: string | undefined;
+  let deterministic = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--format' && args[i + 1]) {
+      const val = args[++i]!;
+      if (val !== 'postman' && val !== 'bruno') {
+        process.stderr.write(`Error: Unsupported format "${val}". Expected postman or bruno.\n`);
+        return 2;
+      }
+      format = val;
+    } else if (arg === '--out' && args[i + 1]) {
+      outPath = args[++i];
+    } else if (arg === '--deterministic') {
+      deterministic = true;
+    } else if (!arg.startsWith('-') && !tomlPath) {
+      tomlPath = arg;
+    }
+  }
+
+  if (!tomlPath) {
+    process.stderr.write(
+      'Usage: stellar-toml-lint generate-collection <stellar.toml> --format postman|bruno [--out <path>] [--deterministic]\n',
+    );
+    return 2;
+  }
+
+  const source = await readFile(tomlPath, 'utf8');
+  const exporter = new ApiCollectionExporter();
+
+  if (format === 'postman') {
+    const collection = exporter.exportPostmanFromToml(source, { deterministic });
+    const json = JSON.stringify(collection, null, 2) + '\n';
+    if (outPath) {
+      await mkdir(dirname(resolve(outPath)), { recursive: true });
+      await writeFile(outPath, json, 'utf8');
+      process.stdout.write(`Wrote Postman v2.1 collection to ${outPath}\n`);
+    } else {
+      process.stdout.write(json);
+    }
+    return 0;
+  }
+
+  const workspace = exporter.exportBrunoFromToml(source, { deterministic });
+  if (outPath) {
+    const files = exporter.writeBrunoWorkspace(workspace, outPath);
+    process.stdout.write(`Wrote ${files.length} Bruno workspace files to ${outPath}\n`);
+  } else {
+    process.stdout.write(JSON.stringify(workspace, null, 2) + '\n');
+  }
+  return 0;
+}
+
+async function verifyDeepLinksCommand(args: string[]): Promise<number> {
+  let domain: string | undefined;
+  let asJson = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--domain' && args[i + 1]) {
+      domain = args[++i];
+    } else if (arg === '--json') {
+      asJson = true;
+    }
+  }
+
+  if (!domain) {
+    process.stderr.write('Usage: stellar-toml-lint verify-deeplinks --domain <domain> [--json]\n');
+    return 2;
+  }
+
+  const verifier = new MobileDeepLinkVerifier();
+  const result = await verifier.verify(domain);
+
+  if (asJson) {
+    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+  } else {
+    process.stdout.write(
+      `Deep-link verification for ${result.domain}: ${result.valid ? 'PASS' : 'FAIL'}\n`,
+    );
+    process.stdout.write(
+      `  Android (${result.android.url}): ${result.android.valid ? 'OK' : 'FAIL'}\n`,
+    );
+    process.stdout.write(`  iOS     (${result.ios.url}): ${result.ios.valid ? 'OK' : 'FAIL'}\n`);
+    for (const d of result.diagnostics) {
+      process.stdout.write(
+        `  [${d.severity.toUpperCase()}] (${d.platform}) ${d.code}: ${d.message}\n`,
+      );
+    }
+  }
+
+  return result.valid ? 0 : 1;
 }
