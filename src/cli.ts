@@ -838,20 +838,28 @@ EXAMPLES
     --mock-fixtures ./test/fixtures/network
 
 HORIZON COMMANDS
+  stellar-toml-lint audit-reserves --account <pubkey> [--format json]
   stellar-toml-lint audit-rpc-feestats --urls <u1,u2>
                           Compare getFeeStats and getVersionInfo across RPC providers
+  stellar-toml-lint audit-horizon-assets <stellar.toml>
   stellar-toml-lint watch-effects --domain <domain> [--once]
                           Watch privileged accounts for governance changes
+  stellar-toml-lint audit-rpc-events --rpc-url <url> --contract-id <C...>
   stellar-toml-lint sandbox provision --network testnet|futurenet
                           Fund an ephemeral Friendbot sandbox account
+  stellar-toml-lint audit-rpc-parity --urls <u1,u2,u3>
   stellar-toml-lint verify-ledger-chain --file <ledger.xdr.gz>
                           Verify LedgerHeaderHistoryEntry hash-chain continuity
 `;
 
 const SUBCOMMANDS = new Set([
+  'audit-reserves',
   'audit-rpc-feestats',
+  'audit-horizon-assets',
   'watch-effects',
+  'audit-rpc-events',
   'sandbox',
+  'audit-rpc-parity',
   'verify-ledger-chain',
 ]);
 
@@ -5320,12 +5328,114 @@ function parseSubcommandArgs(
 
 async function runSubcommand(command: string, argv: string[]): Promise<number> {
   switch (command) {
+    case 'audit-reserves': {
+      const { ReserveBreakdownCalculator } = await import('./horizon/reserveCalculator.js');
+      const args = parseSubcommandArgs(argv, [
+        '--account',
+        '--horizon',
+        '--safety-stroops',
+        '--warn-at',
+        '--format',
+      ]);
+      const id = args.values.get('--account');
+      const file = args.positionals[0];
+      const ids = id ? [id] : file ? parseToml(await readFile(file, 'utf8')).ACCOUNTS : undefined;
+      if (!Array.isArray(ids) || !ids.length || !ids.every((v) => typeof v === 'string'))
+        throw new Error('Supply --account or a stellar.toml with ACCOUNTS');
+      const safety = BigInt(args.values.get('--safety-stroops') ?? '10000000'),
+        limit = Number(args.values.get('--warn-at') ?? 950);
+      if (safety < 0n || !Number.isInteger(limit) || limit < 1 || limit > 1000)
+        throw new Error('Invalid reserve warning limits');
+      const rows = await new ReserveBreakdownCalculator(
+        args.values.get('--horizon'),
+        safety,
+        limit,
+      ).run(ids as string[]);
+      const json = JSON.stringify(rows, (_, value) =>
+        typeof value === 'bigint' ? value.toString() : value,
+      );
+      if (args.values.get('--format') === 'json') process.stdout.write(json + '\n');
+      else {
+        process.stdout.write('XLM reserve breakdown (stroops)' + '\n');
+        for (const row of rows) {
+          for (const [label, value] of Object.entries(row)) {
+            process.stdout.write(label.padEnd(16) + ' | ' + String(value) + '\n');
+          }
+          process.stdout.write('\n');
+        }
+      }
+      return rows.some((row) => row.warnings.length) ? 1 : 0;
+    }
     case 'audit-rpc-feestats':
       return runAuditRpcFeeStats(argv);
+    case 'audit-horizon-assets': {
+      const { HorizonAssetAnomalyDetector } = await import('./horizon/assetAnomalyDetector.js');
+      const args = parseSubcommandArgs(argv, ['--horizon', '--claimable-percent', '--format']);
+      const file = args.positionals[0];
+      if (!file) throw new Error('Provide a stellar.toml file');
+      const { CURRENCIES } = parseToml(await readFile(file, 'utf8'));
+      if (!Array.isArray(CURRENCIES)) throw new Error('Expected CURRENCIES');
+      const detector = new HorizonAssetAnomalyDetector(
+        args.values.get('--horizon'),
+        Number(args.values.get('--claimable-percent') ?? 25),
+      );
+      const rows = await detector.run(CURRENCIES as unknown as Parameters<typeof detector.run>[0]);
+      const json = JSON.stringify(rows, (_, v) => (typeof v === 'bigint' ? v.toString() : v));
+      if (args.values.get('--format') === 'json') process.stdout.write(json + '\n');
+      else {
+        process.stdout.write('Asset distribution (stroops)' + '\n');
+        for (const row of rows) {
+          for (const [label, value] of Object.entries(row)) {
+            process.stdout.write(label.padEnd(16) + ' | ' + String(value) + '\n');
+          }
+          process.stdout.write('\n');
+        }
+      }
+      return rows.some((row) => row.warnings.length) ? 1 : 0;
+    }
     case 'watch-effects':
       return runWatchEffects(argv);
+    case 'audit-rpc-events': {
+      const { SorobanEventsPaginationVerifier } =
+        await import('./horizon/sorobanEventsVerifier.js');
+      const args = parseSubcommandArgs(argv, [
+        '--rpc-url',
+        '--contract-id',
+        '--start-ledger',
+        '--max-pages',
+      ]);
+      const url = args.values.get('--rpc-url'),
+        id = args.values.get('--contract-id');
+      if (!url || !id) throw new Error('Provide --rpc-url and --contract-id');
+      const start = args.values.get('--start-ledger');
+      const result = await new SorobanEventsPaginationVerifier(url).run(
+        { type: 'contract', contractIds: [id] },
+        start === undefined ? undefined : Number(start),
+        Number(args.values.get('--max-pages') ?? 100),
+      );
+      process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+      return 0;
+    }
     case 'sandbox':
       return runSandbox(argv);
+    case 'audit-rpc-parity': {
+      const { RpcProviderDivergenceDetector } = await import('./horizon/rpcDivergenceDetector.js');
+      const args = parseSubcommandArgs(argv, ['--urls', '--max-lag', '--timeout-ms']);
+      const urls = args.values
+        .get('--urls')
+        ?.split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (!urls?.length) throw new Error('Provide --urls');
+      const report = await new RpcProviderDivergenceDetector(
+        Number(args.values.get('--timeout-ms') ?? 5000),
+        Number(args.values.get('--max-lag') ?? 3),
+      ).run(urls);
+      process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+      return report.failures.length || report.providers.some((row) => row.diagnostics.length)
+        ? 1
+        : 0;
+    }
     case 'verify-ledger-chain':
       return runVerifyLedgerChain(argv);
     default:
