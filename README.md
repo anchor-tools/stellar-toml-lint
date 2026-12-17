@@ -1379,6 +1379,21 @@ interface Diagnostic {
 }
 ```
 
+## Bun and other languages
+
+**Bun.** `bunx stellar-toml-lint` works, and CI runs the core API, CST formatting and CLI exit
+codes under Bun on every change (`scripts/bun-smoke-test.mjs`). `stellar-toml-lint
+audit-bun-compat` checks a package's `exports` and Node built-in usage against Bun's compatibility
+matrix, and `node scripts/build-bun-binary.mjs` compiles single-file executables for linux-x64,
+darwin-arm64 and windows-x64 with `bun build --compile`, reporting size and startup latency.
+
+**Python, Go and Rust.** [`bindings/`](bindings/ABI.md) holds native packages that host a
+`stellar-toml-lint` WASI module in-process — Python via Wasmtime, Go via the pure-Go wazero runtime
+(no cgo), Rust via Wasmtime — so anchors and Soroban projects can lint without Node.js. They speak
+the JSON protocol in [`bindings/ABI.md`](bindings/ABI.md); producing the `.wasm` module itself is not
+part of this repository's build yet. Their types are checked against `src/types.ts` by the test
+suite, so they cannot drift.
+
 ## What it checks
 
 Run `stellar-toml-lint --list-rules` for the authoritative list. In summary:
