@@ -30,8 +30,50 @@ export {
   formatHtml,
   formatCheckstyle,
   formatMarkdown,
+  formatSyslog,
+  formatJournald,
 } from './reporters.js';
 export type { TextReporterOptions } from './reporters.js';
+export {
+  DEFAULT_SD_ID,
+  DEFAULT_SYSLOG_APP_NAME,
+  DEFAULT_SYSLOG_MAX_BYTES,
+  StructuredSyslogSink,
+  diagnosticEvent,
+  escapeSdParam,
+  formatHeaderField,
+  formatJournaldRecord,
+  formatRfc5424,
+  formatSyslogTimestamp,
+  octetCountFrame,
+  resolveSyslogFacility,
+  resolveSyslogSeverity,
+  sanitizeControlCharacters,
+  socketCallbackPromise,
+  truncateUtf8,
+  validateSdId,
+  SYSLOG_FACILITIES,
+  SYSLOG_SEVERITY_CODES,
+} from './telemetry/syslogSink.js';
+export type {
+  DiagnosticContext,
+  JournaldFormatOptions,
+  StructuredSyslogSinkOptions,
+  SyslogEvent,
+  SyslogFacilityInput,
+  SyslogFacilityName,
+  SyslogFormatOptions,
+  SyslogSendResult,
+  SyslogSeverityInput,
+  SyslogSeverityName,
+  SyslogTcpSocket,
+  SyslogTcpSocketFactory,
+  SyslogTransportOptions,
+  SyslogTransportProtocol,
+  SyslogUdpSocket,
+  SyslogUdpSocketFactory,
+  Utf8Truncation,
+} from './telemetry/syslogSink.js';
 export { probeTls } from './tls.js';
 export type { TlsProbe } from './tls.js';
 export { createFixtureFetch, fixtureCandidates, MissingFixtureError } from './mock-fixtures.js';

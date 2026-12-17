@@ -38,6 +38,8 @@ const FORMATS = [
   'html',
   'checkstyle',
   'markdown',
+  'syslog',
+  'journald',
 ] as const;
 
 /** `--graph` choices. */
