@@ -629,6 +629,13 @@ describe('condition parsing', () => {
     ]);
   });
 
+  it('reads hostile strings in linear time', () => {
+    for (const source of [`'${"\\'".repeat(100_000)}`, `'x${'\t'.repeat(100_000)}`, "'\\"]) {
+      expect(() => cel(source)).toThrow('unterminated string');
+    }
+    expect(() => parseAzureExpression('\t'.repeat(100_000))).toThrow('unrecognized');
+  });
+
   it('matches globs in linear time', () => {
     expect(globMatches('a*b?d', 'axxbcd')).toBe(true);
     expect(globMatches('a*', 'b')).toBe(false);
@@ -657,6 +664,13 @@ describe('condition parsing', () => {
         }),
       ),
     ).toEqual([]);
-    expect(() => parseAzureExpression("claims['a'] ne 'b'")).toThrow('unrecognized');
+    for (const bad of [
+      '',
+      "claims['a'] ne 'b'",
+      "claims['a'] eq 'b' or claims['c'] eq 'd'",
+      "claims['a'] eq 'b' and",
+    ]) {
+      expect(() => parseAzureExpression(bad)).toThrow('unrecognized');
+    }
   });
 });

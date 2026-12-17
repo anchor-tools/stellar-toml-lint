@@ -122,7 +122,8 @@ export function parseAllowedSigners(source: string): AllowedSigners {
     const fail = (message: string): void => void errors.push(`line ${index + 1}: ${message}`);
 
     // GPG prints fingerprints in groups of four, and a trailing comment is handy.
-    const bare = line.replace(/\s#.*$/, '').trim();
+    const comment = line.search(/\s#/);
+    const bare = comment < 0 ? line : line.slice(0, comment).trim();
     const compact = bare.replace(/\s+/g, '').replace(/^0x/i, '');
     if (/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(compact)) {
       fingerprints.add(compact.toUpperCase());

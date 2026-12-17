@@ -5,10 +5,14 @@
  * directly. Every TCP, TLS, HTTP and IPC connection in Node ends in
  * `net.Socket.prototype.connect`, so that single method is blocked together
  * with UDP and DNS, which do not pass through it.
+ *
+ * One gap is inherent: a module that imported a function such as `lookup` by
+ * name from `node:dns` holds its own copy, which cannot be replaced portably.
+ * Code run under the guard must therefore reach DNS through the module object.
+ * Connections are unaffected, since they are blocked on the prototype.
  */
 import dgram from 'node:dgram';
 import dns from 'node:dns';
-import { syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
 
 /** Raised by every network primitive while the guard is active. */
@@ -81,15 +85,12 @@ export async function withNetworkBlocked<T>(
       }
     }
   }
-  // Named imports of built-ins are copies; without this they keep the originals.
-  syncBuiltinESMExports();
 
   try {
     return { value: await task(), attempts };
   } finally {
     // Newest first, so a property replaced twice ends on its true original.
     for (const undo of restore.reverse()) undo();
-    syncBuiltinESMExports();
     active = false;
   }
 }

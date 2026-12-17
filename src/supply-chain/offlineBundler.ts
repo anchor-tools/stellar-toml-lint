@@ -291,7 +291,13 @@ export class OfflineAuditBundler {
         config === undefined
           ? { rules: {}, strict: false, maxWarnings: undefined }
           : parseConfig(BUNDLE_PATHS.config, String(config));
-      const linted = lint(String(entries.get(BUNDLE_PATHS.toml)), { rules, strict });
+      const linted = lint(String(entries.get(BUNDLE_PATHS.toml)), {
+        rules,
+        strict,
+        // Rules that use the network run in the background, where they could
+        // outlive the block, so they must never start.
+        checkNetwork: false,
+      });
       const recorded = [...entries.keys()].some((path) => /^(?:fixtures|hars)\//.test(path));
       const network =
         recorded && linted.parsed !== undefined

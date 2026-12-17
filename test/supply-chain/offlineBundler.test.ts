@@ -1,6 +1,6 @@
 import dgram from 'node:dgram';
-import dns, { lookup } from 'node:dns';
-import http from 'node:http';
+import dns from 'node:dns';
+import http, { get } from 'node:http';
 import net from 'node:net';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -222,8 +222,8 @@ describe('withNetworkBlocked', () => {
       expect(() => new net.Socket().connect(82)).toThrow('connect 82');
       expect(() => http.get('http://127.0.0.1:9/')).toThrow(OfflineNetworkError);
       expect(() => dns.lookup('example.com', () => {})).toThrow(OfflineNetworkError);
-      // A named import is a separate binding and must be blocked as well.
-      expect(() => lookup('example.com', () => {})).toThrow(OfflineNetworkError);
+      // A named import is a separate binding, yet still ends in the same socket.
+      expect(() => get('http://127.0.0.1:9/')).toThrow(OfflineNetworkError);
       expect(() => dns.promises.resolve4('example.com')).toThrow('dns resolve4');
       expect(() => new dns.Resolver().resolveTxt('example.com', () => {})).toThrow('resolveTxt');
       const socket = dgram.createSocket('udp4');
@@ -236,7 +236,6 @@ describe('withNetworkBlocked', () => {
     expect([fetch, net.Socket.prototype.connect, dns.lookup, dgram.Socket.prototype.send]).toEqual(
       before,
     );
-    expect(lookup).toBe(dns.lookup);
   });
 
   it('restores after a failure and refuses to overlap', async () => {

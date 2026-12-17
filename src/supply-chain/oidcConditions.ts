@@ -97,21 +97,33 @@ export function describeCondition(condition: ClaimCondition): string {
 
 type Token = { kind: 'string' | 'word' | 'symbol'; text: string };
 
+/** Splits CEL, or an Azure claims expression, into tokens in a single pass. */
 function tokenize(source: string): Token[] {
   const tokens: Token[] = [];
-  // Raw strings (r'...') keep their backslashes, which is how regexes are written.
-  const pattern =
-    /\s+|(r?)('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")|([A-Za-z_]\w*|\d+)|(&&|\|\||==|!=|[!()[\],.])/gy;
+  const pattern = /\s+|(r?)(['"])|([A-Za-z_]\w*|\d+)|(&&|\|\||==|!=|[!()[\],.])/gy;
   while (pattern.lastIndex < source.length) {
     const at = pattern.lastIndex;
     const match = pattern.exec(source);
     if (match === null) {
       throw new UnsupportedExpressionError(`unexpected "${source[at]}" at offset ${at}`);
     }
-    const [, raw, quoted, word, symbol] = match;
-    if (quoted !== undefined) {
-      const body = quoted.slice(1, -1);
-      tokens.push({ kind: 'string', text: raw === 'r' ? body : body.replace(/\\(.)/g, '$1') });
+    const [, raw, quote, word, symbol] = match;
+    if (quote !== undefined) {
+      // Scanned by hand: a regex for escaped strings can backtrack.
+      let text = '';
+      let end = pattern.lastIndex;
+      for (; source[end] !== quote; end++) {
+        // A backslash always takes the next character with it. Raw strings
+        // (r'...') keep the backslash, which is how regexes are written.
+        if (source[end] === '\\') {
+          if (raw === 'r') text += '\\';
+          end++;
+        }
+        if (end >= source.length) throw new UnsupportedExpressionError('unterminated string');
+        text += source[end];
+      }
+      pattern.lastIndex = end + 1;
+      tokens.push({ kind: 'string', text });
     } else if (word !== undefined) {
       tokens.push({ kind: 'word', text: word });
     } else if (symbol !== undefined) {
@@ -285,13 +297,27 @@ function assertRegex(pattern: string): void {
 
 /** Parses Azure's `claims['x'] eq 'y' and claims['z'] matches 'w*'`. */
 export function parseAzureExpression(source: string): ClaimCondition[] {
-  return source.split(/\s+and\s+(?=claims\[)/i).map((clause) => {
-    const match = /^\s*claims\['([^']+)'\]\s+(eq|matches)\s+'([^']*)'\s*$/i.exec(clause);
-    if (match === null) throw new UnsupportedExpressionError('unrecognized claims expression');
-    const [, claim, operator, value] = match as unknown as [string, string, string, string];
-    const op = operator.toLowerCase() === 'eq' ? 'equals' : 'glob';
-    return { claim, matchers: [{ op, value }], negate: false, whenMissing: false };
-  });
+  const tokens = tokenize(source);
+  const conditions: ClaimCondition[] = [];
+  // Each clause is claims [ 'x' ] eq 'y', six tokens, with `and` in between.
+  for (let at = 0; ; at += 7) {
+    const clause = tokens.slice(at, at + 6);
+    const shape = clause.map(({ kind, text }) => (kind === 'string' ? "''" : text.toLowerCase()));
+    const operator = /^claims \[ '' \] (eq|matches) ''$/.exec(shape.join(' '))?.[1];
+    const next = tokens[at + 6];
+    if (operator === undefined || (next !== undefined && next.text.toLowerCase() !== 'and')) {
+      throw new UnsupportedExpressionError('unrecognized claims expression');
+    }
+    const [, , claim, , , value] = clause as [Token, Token, Token, Token, Token, Token];
+    const op = operator === 'eq' ? 'equals' : 'glob';
+    conditions.push({
+      claim: claim.text,
+      matchers: [{ op, value: value.text }],
+      negate: false,
+      whenMissing: false,
+    });
+    if (next === undefined) return conditions;
+  }
 }
 
 /** A glob-like rendering of a matcher, used to read repository names out of it. */
