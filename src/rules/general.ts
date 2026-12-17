@@ -10,6 +10,7 @@ import {
   isString,
   isUrl,
 } from '../predicates.js';
+import { RULE_FORWARD_LEAK, Sep1VersionMatrixChecker } from '../analytics/sep1VersionMatrix.js';
 import { emptyStringValuesRule } from './empty-values.js';
 import { githubHandleRules } from './github-handle.js';
 import { trailingSlashRule } from './trailing-slash.js';
@@ -95,6 +96,21 @@ export const generalRules: Rule[] = [
           helpUri: specUrl('general-information'),
           suggestion: 'Use a MAJOR.MINOR.PATCH string, e.g. "2.7.0".',
         });
+      }
+    },
+  },
+
+  {
+    id: RULE_FORWARD_LEAK,
+    category: 'general',
+    severity: 'warning',
+    description: 'Fields in use must exist in the SEP-1 revision declared by VERSION',
+    run(ctx) {
+      const check = new Sep1VersionMatrixChecker().check(ctx.doc, {
+        locate: (path) => ctx.locate(path),
+      });
+      for (const diagnostic of check.diagnostics) {
+        if (diagnostic.rule === RULE_FORWARD_LEAK) ctx.report(diagnostic);
       }
     },
   },

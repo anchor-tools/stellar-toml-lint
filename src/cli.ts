@@ -312,6 +312,16 @@ import {
   type PillarWeights,
 } from './analytics/leaderboardAggregator.js';
 import { SignedAttestationEngine } from './analytics/signedAttestation.js';
+import {
+  Sep1VersionMatrixChecker,
+  parseCompareRange,
+  renderMatrixMarkdown,
+  renderMatrixText,
+} from './analytics/sep1VersionMatrix.js';
+import { DEFAULT_SNAPSHOT_FILE, DiagnosticSnapshotManager } from './analytics/snapshotManager.js';
+import { SourceIndex } from './source-index.js';
+import { HttpChaosProxy, parseChaosConfig } from './resilience/chaosProxy.js';
+import { TlsZeroRttReplayAuditor, renderZeroRttReport } from './resilience/zeroRttAuditor.js';
 
 const VERSION = '0.1.0';
 const DEFAULT_PATH = 'stellar.toml';
@@ -331,6 +341,8 @@ type Format =
   | 'columnar';
 
 interface Cli {
+  snapshot?: string;
+  updateSnapshots?: boolean;
   noSuggestions?: boolean;
   paths: string[];
   domain?: string;
@@ -427,6 +439,13 @@ Validate a Stellar Info File (stellar.toml) against SEP-1 — offline.
 USAGE
   stellar-toml-lint [file...]            Lint local files (default: ./stellar.toml)
   stellar-toml-lint audit-ciphers --domain <domain> [--port <n>]
+  stellar-toml-lint spec-matrix [--compare <v1>..<v2>] [--check <stellar.toml>] [--format text|json|markdown]
+                                         SEP-1 revision timeline, diff between two
+                                         revisions, or VERSION vs fields-in-use check
+  stellar-toml-lint chaos-proxy --upstream <url> --config <faults.json> [--port <port>] [--seed <n>]
+                                         Fault-injecting reverse proxy on 127.0.0.1
+  stellar-toml-lint audit-zero-rtt --domain <domain> [--format text|json]
+                                         Audit TLS 1.3 0-RTT replay safety (RFC 8470)
   stellar-toml-lint test-kms-signer --key-id <arn> --envelope <xdr>
                                          Sign a transaction envelope with a cloud
                                          KMS key and verify the signature and
@@ -581,6 +600,9 @@ OPTIONS
                           syslog (RFC 5424), or journald (JSON lines for systemd)
       --strict            Treat warnings as errors
       --max-warnings <n>  Fail if warnings exceed n
+      --snapshot <file>   Fail only on findings not in this committed baseline
+                          (default file: .stellartoml-snapshots.json)
+      --update-snapshots  Write the current findings as the new baseline
       --off <rule>        Disable a rule (repeatable)
       --error <rule>      Raise a rule to error (repeatable)
       --warn <rule>       Lower a rule to warning (repeatable)
@@ -927,6 +949,9 @@ const SUBCOMMANDS = new Set([
   'export-ddl',
   'leaderboard',
   'attest',
+  'spec-matrix',
+  'chaos-proxy',
+  'audit-zero-rtt',
   ...SUPPLY_CHAIN_COMMANDS,
 ]);
 
@@ -4649,6 +4674,19 @@ async function main(argv: string[]): Promise<number> {
       }
     }
 
+    // A snapshot run replaces the pass/fail rule: findings already in the
+    // committed baseline are accepted, and only new ones fail the build.
+    if (cli.snapshot !== undefined || cli.updateSnapshots) {
+      const outcome = await new DiagnosticSnapshotManager().verify(
+        cli.snapshot ?? DEFAULT_SNAPSHOT_FILE,
+        results.map(({ name, result }) => ({ file: name, diagnostics: result.diagnostics })),
+        { update: cli.updateSnapshots === true },
+      );
+      process.stderr.write(outcome.report);
+      if (outcome.exitCode === 2) return 2;
+      return outcome.exitCode === 0 && !healthCheckFailed ? 0 : 1;
+    }
+
     const lintPassed = verdict(results, { strict, maxWarnings });
     return lintPassed && !healthCheckFailed ? 0 : 1;
   };
@@ -5324,6 +5362,14 @@ function parseArgs(argv: string[]): Cli | 'handled' {
         cli.policy = requireValue(argv, ++i, arg);
         break;
 
+      case '--snapshot':
+        cli.snapshot = requireValue(argv, ++i, arg);
+        break;
+
+      case '--update-snapshots':
+        cli.updateSnapshots = true;
+        break;
+
       case '--max-warnings': {
         const value = Number(requireValue(argv, ++i, arg));
         if (!Number.isInteger(value) || value < 0) {
@@ -5549,6 +5595,12 @@ async function runSubcommand(command: string, argv: string[]): Promise<number> {
       return runLeaderboardSubcommand(argv);
     case 'attest':
       return runAttestSubcommand(argv);
+    case 'spec-matrix':
+      return runSpecMatrixSubcommand(argv);
+    case 'chaos-proxy':
+      return runChaosProxySubcommand(argv);
+    case 'audit-zero-rtt':
+      return runAuditZeroRttSubcommand(argv);
     default:
       if (SUPPLY_CHAIN_COMMANDS.has(command)) return runSupplyChainCommand(command, argv);
       throw new Error(`Unknown command "${command}".`);
@@ -6609,4 +6661,96 @@ async function verifyDeepLinksCommand(args: string[]): Promise<number> {
   }
 
   return result.valid ? 0 : 1;
+}
+
+async function runSpecMatrixSubcommand(argv: string[]): Promise<number> {
+  const args = parseSubcommandArgs(argv, ['--compare', '--check', '--format']);
+  const format = args.values.get('--format') ?? 'text';
+  if (format !== 'text' && format !== 'json' && format !== 'markdown') {
+    throw new Error('--format must be text, json or markdown.');
+  }
+  const checker = new Sep1VersionMatrixChecker();
+  const compare = args.values.get('--compare');
+  const checkFile = args.values.get('--check');
+
+  const range = compare === undefined ? undefined : parseCompareRange(compare);
+  const matrices = range ? [checker.compare(range.from, range.to)] : checker.transitions();
+
+  if (checkFile === undefined) {
+    process.stdout.write(
+      format === 'json'
+        ? `${JSON.stringify(matrices, null, 2)}\n`
+        : format === 'markdown'
+          ? renderMatrixMarkdown(matrices)
+          : renderMatrixText(matrices),
+    );
+    return 0;
+  }
+
+  const source = await readFile(checkFile, 'utf8');
+  const index = new SourceIndex(source);
+  const check = checker.check(parseToml(source) as Record<string, unknown>, {
+    locate: (path) => index.get(path),
+  });
+  if (format === 'json') {
+    process.stdout.write(`${JSON.stringify(check, null, 2)}\n`);
+  } else {
+    const lines = [
+      `${checkFile}: VERSION ${check.declaredVersion ?? '(missing)'}, fields in use need ${check.minimumVersion}`,
+      ...check.diagnostics.map((d) => `  ${d.severity}: ${d.message} [${d.rule}]`),
+    ];
+    if (check.suggestedVersion !== undefined) {
+      lines.push(`Suggested: VERSION="${check.suggestedVersion}"`);
+    }
+    process.stdout.write(`${lines.join('\n')}\n`);
+  }
+  return check.diagnostics.some((d) => d.severity !== 'info') ? 1 : 0;
+}
+
+async function runChaosProxySubcommand(argv: string[]): Promise<number> {
+  const args = parseSubcommandArgs(argv, ['--upstream', '--config', '--port', '--seed']);
+  const upstream = args.values.get('--upstream');
+  const configFile = args.values.get('--config');
+  if (!upstream || !configFile) {
+    throw new Error('chaos-proxy requires --upstream <url> and --config <faults.json>.');
+  }
+  const port = Number(args.values.get('--port') ?? '0');
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error('--port expects an integer between 0 and 65535.');
+  }
+  const config = parseChaosConfig(JSON.parse(await readFile(configFile, 'utf8')));
+  const seed = args.values.get('--seed');
+  if (seed !== undefined) {
+    if (!Number.isInteger(Number(seed))) throw new Error('--seed expects an integer.');
+    config.seed = Number(seed);
+  }
+
+  const proxy = new HttpChaosProxy({ upstream, config });
+  const bound = await proxy.start(port);
+  process.stdout.write(
+    `Chaos proxy listening on ${bound.url} -> ${upstream} (metrics: ${bound.url}/__chaos/metrics)\n`,
+  );
+  await new Promise<void>((resolveStop) => {
+    const stop = (): void => resolveStop();
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
+  });
+  await proxy.stop();
+  return 0;
+}
+
+async function runAuditZeroRttSubcommand(argv: string[]): Promise<number> {
+  const args = parseSubcommandArgs(argv, ['--domain', '--format', '--timeout']);
+  const domain = args.values.get('--domain') ?? args.positionals[0];
+  if (!domain) throw new Error('audit-zero-rtt requires --domain <domain>.');
+  const format = args.values.get('--format') ?? 'text';
+  if (format !== 'text' && format !== 'json') throw new Error('--format must be text or json.');
+  const timeout = args.values.get('--timeout');
+  const report = await new TlsZeroRttReplayAuditor(
+    timeout === undefined ? {} : { timeoutMs: Number(timeout) },
+  ).audit(domain);
+  process.stdout.write(
+    format === 'json' ? `${JSON.stringify(report, null, 2)}\n` : renderZeroRttReport(report),
+  );
+  return report.diagnostics.some((d) => d.severity === 'error') ? 1 : 0;
 }
