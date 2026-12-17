@@ -836,6 +836,7 @@ EXAMPLES
 HORIZON COMMANDS
   stellar-toml-lint audit-rpc-feestats --urls <u1,u2>
                           Compare getFeeStats and getVersionInfo across RPC providers
+  stellar-toml-lint audit-horizon-assets <stellar.toml>
   stellar-toml-lint watch-effects --domain <domain> [--once]
                           Watch privileged accounts for governance changes
   stellar-toml-lint audit-rpc-events --rpc-url <url> --contract-id <C...>
@@ -847,6 +848,7 @@ HORIZON COMMANDS
 
 const SUBCOMMANDS = new Set([
   'audit-rpc-feestats',
+  'audit-horizon-assets',
   'watch-effects',
   'audit-rpc-events',
   'sandbox',
@@ -5257,6 +5259,31 @@ async function runSubcommand(command: string, argv: string[]): Promise<number> {
   switch (command) {
     case 'audit-rpc-feestats':
       return runAuditRpcFeeStats(argv);
+    case 'audit-horizon-assets': {
+      const { HorizonAssetAnomalyDetector } = await import('./horizon/assetAnomalyDetector.js');
+      const args = parseSubcommandArgs(argv, ['--horizon', '--claimable-percent', '--format']);
+      const file = args.positionals[0];
+      if (!file) throw new Error('Provide a stellar.toml file');
+      const { CURRENCIES } = parseToml(await readFile(file, 'utf8'));
+      if (!Array.isArray(CURRENCIES)) throw new Error('Expected CURRENCIES');
+      const detector = new HorizonAssetAnomalyDetector(
+        args.values.get('--horizon'),
+        Number(args.values.get('--claimable-percent') ?? 25),
+      );
+      const rows = await detector.run(CURRENCIES as unknown as Parameters<typeof detector.run>[0]);
+      const json = JSON.stringify(rows, (_, v) => (typeof v === 'bigint' ? v.toString() : v));
+      if (args.values.get('--format') === 'json') process.stdout.write(json + '\n');
+      else {
+        process.stdout.write('Asset distribution (stroops)' + '\n');
+        for (const row of rows) {
+          for (const [label, value] of Object.entries(row)) {
+            process.stdout.write(label.padEnd(16) + ' | ' + String(value) + '\n');
+          }
+          process.stdout.write('\n');
+        }
+      }
+      return rows.some((row) => row.warnings.length) ? 1 : 0;
+    }
     case 'watch-effects':
       return runWatchEffects(argv);
     case 'audit-rpc-events': {
