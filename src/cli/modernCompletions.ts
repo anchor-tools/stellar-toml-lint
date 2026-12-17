@@ -36,6 +36,8 @@ export const FORMATS = [
   'markdown',
   'unix',
   'table-json',
+  'syslog',
+  'journald',
 ] as const;
 
 /** `--graph` choices. */

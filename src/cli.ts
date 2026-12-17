@@ -76,6 +76,7 @@ import {
   formatSarif,
   formatSummary,
   formatSyslog,
+  formatTableJson,
   formatText,
   formatUnixErrorformat,
 } from './reporters.js';
@@ -335,6 +336,8 @@ type Format =
   | 'html'
   | 'checkstyle'
   | 'markdown'
+  | 'unix'
+  | 'table-json'
   | 'syslog'
   | 'journald'
   | 'columnar';
@@ -592,8 +595,9 @@ OPTIONS
   -d, --domain <domain>   Domain serving the file. Enables CORS, content-type and
                           ORG_URL same-domain checks. Fetches unless files are given.
   -f, --format <fmt>      text (default), json, ndjson, sarif, github, junit, html,
-                          checkstyle, markdown (for GitHub step summaries),
-                          syslog (RFC 5424), or journald (JSON lines for systemd)
+                          checkstyle, markdown, unix (Vim/Emacs errorformat),
+                          table-json, syslog (RFC 5424), journald (JSON lines for systemd),
+                          or columnar (Arrow JSON)
       --strict            Treat warnings as errors
       --max-warnings <n>  Fail if warnings exceed n
       --off <rule>        Disable a rule (repeatable)
@@ -4946,6 +4950,10 @@ function render(
       return formatCheckstyle(result, name, VERSION);
     case 'markdown':
       return formatMarkdown(result, name);
+    case 'unix':
+      return formatUnixErrorformat(result, name);
+    case 'table-json':
+      return formatTableJson(result, name);
     case 'syslog':
       return formatSyslog(result, name, { domain: cli.domain });
     case 'journald':
@@ -5160,7 +5168,7 @@ function parseArgs(argv: string[]): Cli | 'handled' {
         const value = requireValue(argv, ++i, arg);
         if (!isFormat(value)) {
           throw new Error(
-            `Unknown format "${value}". Expected text, json, ndjson, sarif, github, junit, html, checkstyle, markdown, syslog, or journald.`,
+            `Unknown format "${value}". Expected text, json, ndjson, sarif, github, junit, html, checkstyle, markdown, unix, table-json, syslog, journald, or columnar.`,
           );
         }
         cli.format = value;
@@ -5905,16 +5913,11 @@ function isFormat(value: string): value is Format {
     value === 'html' ||
     value === 'checkstyle' ||
     value === 'markdown' ||
+    value === 'unix' ||
+    value === 'table-json' ||
     value === 'syslog' ||
     value === 'journald' ||
     value === 'columnar'
-  );
-}
-
-function listRules(): string {
-  const width = Math.max(...allRules.map((r) => r.id.length));
-  const lines = allRules.map(
-    (r) => `  ${r.id.padEnd(width)}  ${r.severity.padEnd(7)}  ${r.description}`,
   );
 }
 
