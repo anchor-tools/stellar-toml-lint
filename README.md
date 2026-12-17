@@ -212,6 +212,8 @@ and only `--write` changes the file. `--split` instead emits modular partials gr
 | `-f, --format <fmt>`          | `text` (default), `json`, `ndjson`, `sarif`, `github`, `junit`, `html`, `checkstyle`, `markdown`, `syslog` (RFC 5424), `journald` (JSON lines) |
 | `--strict`                    | Treat warnings as errors                                                                                                                       |
 | `--max-warnings <n>`          | Fail if warnings exceed `n`                                                                                                                    |
+| `-f compliance-matrix`        | SOC 2 / ISO 27001 / NIST CSF evidence packet; see [compliance evidence](#compliance-evidence-and---format-compliance-matrix)                   |
+| `--framework <list>`          | With `-f compliance-matrix`: `soc2`, `iso27001`, `nist-csf`, a comma list, or `all`                                                            |
 | `--check-network`             | Verify accounts, CORS pre-flight responses, `HORIZON_URL`, SEP-8 flags, `ANCHOR_QUOTE_SERVER`, and SEP-6 `/info` online                        |
 | `--verify-sep10`              | Verify SEP-10 nonce uniqueness and replay resistance (requires `--check-network`)                                                              |
 | `--audit-quotes`              | Book an ANCHOR_QUOTE_SERVER SEP-38 quote and execute it on TRANSFER_SERVER (requires `--check-network`)                                        |
@@ -290,6 +292,110 @@ stellar-toml-lint sandbox provision --network testnet --set-home-domain sandbox.
 # Verify a history archive ledger header hash chain
 stellar-toml-lint verify-ledger-chain --file ledger-001.xdr.gz
 ```
+
+### Configuration, compliance and resilience audits
+
+Four commands that help a team run the linter at scale. None of them changes any file.
+
+#### `audit-config`: which rule settings win, and which are dead
+
+```bash
+stellar-toml-lint audit-config --preset anchor-sep24 --off security/secret-stellar-seed
+stellar-toml-lint audit-config --unused-disables "configs/**/*.toml"
+stellar-toml-lint audit-config --profile-rules --slow-ms 2 "configs/**/*.toml"
+```
+
+It resolves every rule through the layers in precedence order (preset, `.stellartomlrc.json` or
+`--config`, `--policy` packs, then `--off` / `--warn` / `--error`) and reports:
+
+- **silenced critical rules** (error): a layer turns off a security rule, or one a preset made an
+  error. Lowering such a rule to a warning or note is reported as a warning.
+- **shadowed and redundant settings** (notes): a setting a higher layer overrides, or one that sets
+  a rule to the level it already has.
+- **unknown rule ids** (warning), and **policy rules that reuse a built-in rule id** (an error
+  when the built-in is a security rule) or an id another policy defines.
+
+`--unused-disables` (also `--report-unused-disable-directives`) reads inline directives in the
+files and checks each against the findings the file really produces. The directives are
+`# stellar-toml-lint-disable-next-line <rules>`, `-disable-line`, `-disable` (until a matching
+`-enable`), with `*` or `category/*` as wildcards and ` -- reason` for a note. Each unused
+directive is reported with `file:line:column`, as are wildcards that are broader than needed,
+unknown rule names and directives for rules the configuration already turns off.
+
+> The linter itself does not yet apply these directives when it lints. `audit-config` only
+> analyzes them, so that stale ones can be removed before the feature relies on them.
+
+`--profile-rules` runs each rule alone over the files and reports hits, files with hits, mean
+time, share of the total time, rules that never fired, rules that report exactly the same
+locations as another, and rules slower than `--slow-ms` (default 5). `--strict` makes warnings
+fail the run; the exit code is `1` for an error finding, `2` for a usage error.
+
+#### `compliance-evidence` and `--format compliance-matrix`
+
+```bash
+stellar-toml-lint --format json stellar.toml > report.json
+stellar-toml-lint compliance-evidence --input report.json --framework soc2 --timestamp 2026-12-17T10:00:00Z
+stellar-toml-lint --format compliance-matrix --framework all stellar.toml
+```
+
+A built-in registry links lint rules, and the audit commands (`audit-ciphers`, `audit-hsts`,
+`audit-key-separation`, `audit-sep10-isolation`, `detect-drift`, `probe-sla`), to controls in NIST
+CSF 2.0 (such as `PR.DS-02`), SOC 2 (`CC6.1`, `CC6.7`, ...) and ISO/IEC 27001:2022 Annex A
+(`A.8.24`, ...). The command turns a `--format json` report into a verdict per control with its
+evidence (rule ids, `file:line:column`, check notes, timestamps) and the SHA-256 of the input:
+
+| Verdict          | Meaning                                                                           |
+| ---------------- | --------------------------------------------------------------------------------- |
+| `fail`           | a mapped rule reported an error, or a mapped audit check failed                   |
+| `partial`        | nothing failed, but a mapped rule warned or a mapped audit check was not supplied |
+| `pass`           | every mapped rule is clean and every mapped check passed                          |
+| `not-applicable` | the control rests only on audit checks and none was supplied                      |
+
+To include audit results, add a `"checks"` array to the report JSON:
+`{"id": "audit-ciphers", "status": "pass", "detail": "TLS 1.3 only"}` (`status` is `pass`, `fail` or
+`warning`). `--framework` is `soc2`, `iso27001`, `nist-csf`, a comma list, or `all`; `--format` is
+`markdown` (default) or `json`. Rule ids that no control covers (custom rules, and any built-in
+security rule) are listed under "Unmapped rules", so none is outside the traceability. Exit code
+`1` when a control fails. The mapping says which checks are relevant evidence; it is not itself an
+attestation of compliance.
+
+#### `audit-cdn-cache`: stale CDN edges
+
+```bash
+stellar-toml-lint audit-cdn-cache --domain anchor.example \
+  --edge-urls https://203.0.113.10/.well-known/stellar.toml,https://203.0.113.11/.well-known/stellar.toml \
+  --edge-host anchor.example
+```
+
+Fetches `/.well-known/stellar.toml` from the public name and from every edge, and prints a matrix
+of status, SHA-256, ETag, effective TTL, `Age`, cache status and CDN (from `CF-Cache-Status`,
+`X-Cache`, `X-Served-By`). It reports **split-brain edges** (different content, with the edge
+serving the older `Last-Modified` named as stale), a TTL above `--max-ttl` (default 3600 s, over
+`max-age`, `s-maxage` and `stale-while-revalidate`, which delays a key revocation by that long),
+missing validators or no `304` on a conditional request, edges serving a stale copy, and the
+classic **CORS caching bug**: an `Access-Control-Allow-Origin` chosen per request on a cacheable
+response without `Vary: Origin`. `--edge-host` sets the `Host` header and TLS server name, to
+reach a site through an IP address. Requests are bounded: `--concurrency` (default 4), `--timeout`
+(default 8000 ms), a 1 MiB cap on each response, and redirects are reported, not followed. Only
+`https` URLs are probed (plain `http` only for loopback). Exit code `1` on an error finding.
+
+#### `audit-split-dns`: split-horizon DNS
+
+```bash
+stellar-toml-lint audit-split-dns --domain anchor.example
+stellar-toml-lint audit-split-dns --file stellar.toml --doh quad9=https://dns.quad9.net:5053/dns-query
+```
+
+Resolves `A`, `AAAA`, `CNAME` and `TXT` for every hostname the `stellar.toml` declares (its SEP
+endpoints, `ORG_URL`, validator `HISTORY` and `HOST`, currency `toml` pointers) through the
+system resolver and through public DNS-over-HTTPS resolvers (Cloudflare and Google by default;
+`--doh name=url` replaces them, `--no-system` leaves the system resolver out), and prints the
+answers side by side with the divergent rows marked. Findings name the host, record type, the
+`stellar.toml` key and the SEP: a **private leak** (the system resolver answers with a private
+address where public resolvers have a routable one), a public resolver returning a private or
+non-routable address, a host with no public address, **CNAME mismatches**, **conflicting TXT
+records**, different public address sets (a warning: often geo-DNS), and TTL skew above
+`--ttl-skew` (default 300 s). Exit code `1` on an error finding.
 
 ### Supply-chain commands
 
