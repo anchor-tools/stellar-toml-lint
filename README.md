@@ -206,71 +206,71 @@ and only `--write` changes the file. `--split` instead emits modular partials gr
 
 ### Options
 
-| Flag                          | Effect                                                                                                                              |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `-d, --domain <d>`            | Serving domain. Enables CORS, content-type, TLS, and `ORG_URL` checks                                                               |
-| `-f, --format <fmt>`          | `text` (default), `json`, `ndjson`, `sarif`, `github`, `junit`, `html`, `checkstyle`, `markdown`                                    |
-| `--strict`                    | Treat warnings as errors                                                                                                            |
-| `--max-warnings <n>`          | Fail if warnings exceed `n`                                                                                                         |
-| `--check-network`             | Verify accounts, CORS pre-flight responses, `HORIZON_URL`, SEP-8 flags, `ANCHOR_QUOTE_SERVER`, and SEP-6 `/info` online             |
-| `--verify-sep10`              | Verify SEP-10 nonce uniqueness and replay resistance (requires `--check-network`)                                                   |
-| `--audit-quotes`              | Book an ANCHOR_QUOTE_SERVER SEP-38 quote and execute it on TRANSFER_SERVER (requires `--check-network`)                             |
-| `--audit-unicode-security`    | Detect bidi overrides, invisible characters, Cyrillic/Greek homoglyphs, and bad language tags in string values                      |
-| `--audit-consumer-protection` | Verify `ORG_COMPLAINTS_EMAIL`, `ORG_DISPUTE_RESOLUTION_URL`, `ORG_JURISDICTION`, `ORG_LICENSES` and print a scorecard               |
-| `--audit-sep30-recovery`      | Verify `RECOVERY_SERVER` and recovery signing keys; with `--check-network` probe `/accounts/{address}` for unauthenticated recovery |
-| `--verify-promotions`         | Compare promotional fee claims with SEP-38 `/price` fees (also `verify-promotions --domain <domain>`)                               |
-| `--audit-sep38-spreads`       | Compare SEP-38 indicative and firm quote rates across small, medium and large tiers, and verify quote expiry handling               |
-| `--verify-federation-srv`     | Check `_stellar-federation._tcp.<domain>` SRV records against `FEDERATION_SERVER` (use with `--domain`)                             |
-| `--audit-esg-disclosures`     | Verify `DOCUMENTATION.ORG_ESG` disclosures and attestation signature, and print a sustainability rating                             |
-| `--audit-sep24-security`      | Validate CSP, framing, HSTS, referrer policy, mixed content and SRI on SEP-24 interactive webviews (also a subcommand)              |
-| `--audit-caa`                 | Check DNS CAA records on `--domain` and its parent zones for `issue`, `issuewild` and `iodef`                                       |
-| `--verify-security-txt`       | Validate `/.well-known/security.txt` against RFC 9116 (also `verify-security-txt --domain <domain>`)                                |
-| `--audit-ip-spoofing`         | Probe SEP endpoints with spoofed client IP headers for rate-limit bypass (requires `--check-network`)                               |
-| `--audit-btc-reserves`        | Validate BTC `collateral_addresses`; with `--check-network` reconcile 6-conf UTXOs with supply                                      |
-| `--audit-opentelemetry`       | Probe SEP-6, SEP-24, SEP-31 and SEP-38 `/info` endpoints with W3C Trace Context headers and inspect response correlation evidence   |
-| `--audit-kyc-fsm`             | Audit SEP-12 customer status state machines for stuck or circular onboarding (use with `--domain`)                                  |
-| `--audit-cors`                | Probe every declared endpoint for wildcard-plus-credentials and unvalidated `Origin` CORS policies (OWASP)                          |
-| `--audit-asset-security`      | Scan linked logos, images and attestations for Content-Type confusion, missing `nosniff` and SVG script vectors                     |
-| `--audit-clickjacking`        | Read `Content-Security-Policy: frame-ancestors` and `X-Frame-Options` on every interactive endpoint                                 |
-| `--crawl-peers`               | Discover validator peers with overlay `GET_PEERS` messages (requires `--check-network`)                                             |
-| `--verify-dnssec`             | Compare A/AAAA answers across Cloudflare, Google, and Quad9 DoH resolvers (requires `--check-network`)                              |
-| `--audit-dns-takeover`        | Query CNAME/NS for every referenced domain and flag dangling pointers to claimable cloud resources                                  |
-| `--audit-secrets`             | Halt with exit 1 on leaked Stellar seeds, cloud keys, tokens or PEM blocks; all output is redacted                                  |
-| `--audit-ssrf`                | Flag advertised URLs resolving to private, loopback, link-local or multicast IPs, including DNS rebinding                           |
-| `--follow-links`              | Fetch and lint the `toml` pointers in `CURRENCIES` (implied by `--domain`)                                                          |
-| `--check-contracts`           | Verify Soroban contract/WASM TTL and the SEP-45 auth interface online                                                               |
-| `--soroban-rpc <url>`         | Soroban RPC endpoint for `--check-contracts` (defaults from `NETWORK_PASSPHRASE`)                                                   |
-| `--mock-fixtures <dir>`       | Serve network checks from recorded JSON fixtures under `<dir>`, never the network                                                   |
-| `--webhook-slack <url>`       | POST a Slack Block Kit card with the run summary                                                                                    |
-| `--webhook-discord <url>`     | POST a Discord embed with the run summary                                                                                           |
-| `--off <rule>`                | Disable a rule (repeatable)                                                                                                         |
-| `--error <rule>`              | Raise a rule to error (repeatable)                                                                                                  |
-| `--warn <rule>`               | Lower a rule to warning (repeatable)                                                                                                |
-| `--preset <name>`             | Start from a role's rule bundle: `validator`, `anchor-sep24`, or `issuer`                                                           |
-| `--rules-dir <dir>`           | Load rule plugins from a directory of `.js`/`.mjs`/`.cjs` modules (repeatable)                                                      |
-| `--plugin <spec>`             | Load a rule plugin from a module path or an installed package name (repeatable)                                                     |
-| `-q, --quiet`                 | Show errors only                                                                                                                    |
-| `--show-help-urls`            | Print the spec link for each finding                                                                                                |
-| `--list-rules`                | Print every rule and exit                                                                                                           |
-| `--completion <shell>`        | Print a `bash`, `zsh`, or `fish` completion script and exit                                                                         |
-| `--no-suggestions`            | Hide diagnostic suggestions in the output                                                                                           |
-| `--color`                     | Force colour on, overriding `NO_COLOR`                                                                                              |
-| `--no-color`                  | Force colour off                                                                                                                    |
-| `-w, --watch`                 | Watch files and re-run on changes                                                                                                   |
-| `-i, --interactive`           | Full-screen dashboard to walk the findings (falls back to text)                                                                     |
-| `--lsp`                       | Run as a Language Server on stdio (diagnostics, quick-fixes, hover)                                                                 |
-| `--sort-keys`                 | Rewrite files into canonical SEP-1 key order; a comment moves with the key it annotates                                             |
-| `--dry-run`                   | With `--sort-keys`, print the diff instead of writing and exit 1 if a file is not already canonical                                 |
-| `--graph <fmt>`               | Generate architecture diagram: `mermaid` or `dot`                                                                                   |
-| `--graph-contracts`           | Include Soroban contracts in diagram                                                                                                |
-| `--graph-validators`          | Include validators in diagram                                                                                                       |
-| `--graph-color`               | Color nodes by protocol type                                                                                                        |
-| `--policy <file>`             | Evaluate enterprise policy file (JSON or YAML)                                                                                      |
-| `--export-ap-config`          | Export Anchor Platform YAML config to stdout                                                                                        |
-| `--generate-openapi <file>`   | Generate an OpenAPI 3.1 spec (json or yaml extension)                                                                               |
-| `--badge-svg <file>`          | Generate an SVG compliance badge                                                                                                    |
-| `--badge-json <file>`         | Generate a Shields.io JSON endpoint                                                                                                 |
-| `--json-schema`               | Print a JSON Schema (Draft 2020-12) for stellar.toml to stdout                                                                      |
+| Flag                          | Effect                                                                                                                                         |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-d, --domain <d>`            | Serving domain. Enables CORS, content-type, TLS, and `ORG_URL` checks                                                                          |
+| `-f, --format <fmt>`          | `text` (default), `json`, `ndjson`, `sarif`, `github`, `junit`, `html`, `checkstyle`, `markdown`, `syslog` (RFC 5424), `journald` (JSON lines) |
+| `--strict`                    | Treat warnings as errors                                                                                                                       |
+| `--max-warnings <n>`          | Fail if warnings exceed `n`                                                                                                                    |
+| `--check-network`             | Verify accounts, CORS pre-flight responses, `HORIZON_URL`, SEP-8 flags, `ANCHOR_QUOTE_SERVER`, and SEP-6 `/info` online                        |
+| `--verify-sep10`              | Verify SEP-10 nonce uniqueness and replay resistance (requires `--check-network`)                                                              |
+| `--audit-quotes`              | Book an ANCHOR_QUOTE_SERVER SEP-38 quote and execute it on TRANSFER_SERVER (requires `--check-network`)                                        |
+| `--audit-unicode-security`    | Detect bidi overrides, invisible characters, Cyrillic/Greek homoglyphs, and bad language tags in string values                                 |
+| `--audit-consumer-protection` | Verify `ORG_COMPLAINTS_EMAIL`, `ORG_DISPUTE_RESOLUTION_URL`, `ORG_JURISDICTION`, `ORG_LICENSES` and print a scorecard                          |
+| `--audit-sep30-recovery`      | Verify `RECOVERY_SERVER` and recovery signing keys; with `--check-network` probe `/accounts/{address}` for unauthenticated recovery            |
+| `--verify-promotions`         | Compare promotional fee claims with SEP-38 `/price` fees (also `verify-promotions --domain <domain>`)                                          |
+| `--audit-sep38-spreads`       | Compare SEP-38 indicative and firm quote rates across small, medium and large tiers, and verify quote expiry handling                          |
+| `--verify-federation-srv`     | Check `_stellar-federation._tcp.<domain>` SRV records against `FEDERATION_SERVER` (use with `--domain`)                                        |
+| `--audit-esg-disclosures`     | Verify `DOCUMENTATION.ORG_ESG` disclosures and attestation signature, and print a sustainability rating                                        |
+| `--audit-sep24-security`      | Validate CSP, framing, HSTS, referrer policy, mixed content and SRI on SEP-24 interactive webviews (also a subcommand)                         |
+| `--audit-caa`                 | Check DNS CAA records on `--domain` and its parent zones for `issue`, `issuewild` and `iodef`                                                  |
+| `--verify-security-txt`       | Validate `/.well-known/security.txt` against RFC 9116 (also `verify-security-txt --domain <domain>`)                                           |
+| `--audit-ip-spoofing`         | Probe SEP endpoints with spoofed client IP headers for rate-limit bypass (requires `--check-network`)                                          |
+| `--audit-btc-reserves`        | Validate BTC `collateral_addresses`; with `--check-network` reconcile 6-conf UTXOs with supply                                                 |
+| `--audit-opentelemetry`       | Probe SEP-6, SEP-24, SEP-31 and SEP-38 `/info` endpoints with W3C Trace Context headers and inspect response correlation evidence              |
+| `--audit-kyc-fsm`             | Audit SEP-12 customer status state machines for stuck or circular onboarding (use with `--domain`)                                             |
+| `--audit-cors`                | Probe every declared endpoint for wildcard-plus-credentials and unvalidated `Origin` CORS policies (OWASP)                                     |
+| `--audit-asset-security`      | Scan linked logos, images and attestations for Content-Type confusion, missing `nosniff` and SVG script vectors                                |
+| `--audit-clickjacking`        | Read `Content-Security-Policy: frame-ancestors` and `X-Frame-Options` on every interactive endpoint                                            |
+| `--crawl-peers`               | Discover validator peers with overlay `GET_PEERS` messages (requires `--check-network`)                                                        |
+| `--verify-dnssec`             | Compare A/AAAA answers across Cloudflare, Google, and Quad9 DoH resolvers (requires `--check-network`)                                         |
+| `--audit-dns-takeover`        | Query CNAME/NS for every referenced domain and flag dangling pointers to claimable cloud resources                                             |
+| `--audit-secrets`             | Halt with exit 1 on leaked Stellar seeds, cloud keys, tokens or PEM blocks; all output is redacted                                             |
+| `--audit-ssrf`                | Flag advertised URLs resolving to private, loopback, link-local or multicast IPs, including DNS rebinding                                      |
+| `--follow-links`              | Fetch and lint the `toml` pointers in `CURRENCIES` (implied by `--domain`)                                                                     |
+| `--check-contracts`           | Verify Soroban contract/WASM TTL and the SEP-45 auth interface online                                                                          |
+| `--soroban-rpc <url>`         | Soroban RPC endpoint for `--check-contracts` (defaults from `NETWORK_PASSPHRASE`)                                                              |
+| `--mock-fixtures <dir>`       | Serve network checks from recorded JSON fixtures under `<dir>`, never the network                                                              |
+| `--webhook-slack <url>`       | POST a Slack Block Kit card with the run summary                                                                                               |
+| `--webhook-discord <url>`     | POST a Discord embed with the run summary                                                                                                      |
+| `--off <rule>`                | Disable a rule (repeatable)                                                                                                                    |
+| `--error <rule>`              | Raise a rule to error (repeatable)                                                                                                             |
+| `--warn <rule>`               | Lower a rule to warning (repeatable)                                                                                                           |
+| `--preset <name>`             | Start from a role's rule bundle: `validator`, `anchor-sep24`, or `issuer`                                                                      |
+| `--rules-dir <dir>`           | Load rule plugins from a directory of `.js`/`.mjs`/`.cjs` modules (repeatable)                                                                 |
+| `--plugin <spec>`             | Load a rule plugin from a module path or an installed package name (repeatable)                                                                |
+| `-q, --quiet`                 | Show errors only                                                                                                                               |
+| `--show-help-urls`            | Print the spec link for each finding                                                                                                           |
+| `--list-rules`                | Print every rule and exit                                                                                                                      |
+| `--completion <shell>`        | Print a `bash`, `zsh`, or `fish` completion script and exit                                                                                    |
+| `--no-suggestions`            | Hide diagnostic suggestions in the output                                                                                                      |
+| `--color`                     | Force colour on, overriding `NO_COLOR`                                                                                                         |
+| `--no-color`                  | Force colour off                                                                                                                               |
+| `-w, --watch`                 | Watch files and re-run on changes                                                                                                              |
+| `-i, --interactive`           | Full-screen dashboard to walk the findings (falls back to text)                                                                                |
+| `--lsp`                       | Run as a Language Server on stdio (diagnostics, quick-fixes, hover)                                                                            |
+| `--sort-keys`                 | Rewrite files into canonical SEP-1 key order; a comment moves with the key it annotates                                                        |
+| `--dry-run`                   | With `--sort-keys`, print the diff instead of writing and exit 1 if a file is not already canonical                                            |
+| `--graph <fmt>`               | Generate architecture diagram: `mermaid` or `dot`                                                                                              |
+| `--graph-contracts`           | Include Soroban contracts in diagram                                                                                                           |
+| `--graph-validators`          | Include validators in diagram                                                                                                                  |
+| `--graph-color`               | Color nodes by protocol type                                                                                                                   |
+| `--policy <file>`             | Evaluate enterprise policy file (JSON or YAML)                                                                                                 |
+| `--export-ap-config`          | Export Anchor Platform YAML config to stdout                                                                                                   |
+| `--generate-openapi <file>`   | Generate an OpenAPI 3.1 spec (json or yaml extension)                                                                                          |
+| `--badge-svg <file>`          | Generate an SVG compliance badge                                                                                                               |
+| `--badge-json <file>`         | Generate a Shields.io JSON endpoint                                                                                                            |
+| `--json-schema`               | Print a JSON Schema (Draft 2020-12) for stellar.toml to stdout                                                                                 |
 
 Every flag above takes precedence over the [configuration file](#configuration-file), and
 `--preset` — being a flag — takes precedence over it too.
