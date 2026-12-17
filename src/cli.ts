@@ -24,6 +24,16 @@ import {
 } from './horizon/friendbotSandbox.js';
 import { LedgerHashChainVerifier } from './horizon/ledgerHashChainVerifier.js';
 import { BunCompatibilityVerifier, renderBunReport } from './runtime/bunVerifier.js';
+import { TerraformHclGenerator, type TerraformCloudProvider } from './generators/terraformHcl.js';
+import { JsonRpcLintServer } from './rpc/jsonRpcServer.js';
+import { ApiCollectionExporter, type CollectionFormat } from './generators/apiCollection.js';
+import { MobileDeepLinkVerifier } from './network/mobileDeepLinkVerifier.js';
+import { TomlTimelineForensics, type TimelineFormat } from './analytics/timelineForensics.js';
+import {
+  DifferentialPrivacyAggregator,
+  formatPrivateReportText,
+  type AnchorTelemetryRecord,
+} from './analytics/differentialPrivacy.js';
 import {
   RpcFeeVersionMatrixTester,
   renderFeeVersionJson,
@@ -302,6 +312,18 @@ import {
 } from './supply-chain/cli.js';
 import type { Diagnostic, LintOptions, LintResult, RuleOverrides } from './types.js';
 import type { SemanticRule } from './engine/semanticRuleEngine.js';
+import {
+  AuditHistoryWarehouse,
+  renderTrendText,
+  type TrendWindow,
+} from './analytics/auditWarehouse.js';
+import { ColumnarAnalyticsExporter, type SqlDialect } from './analytics/columnarExporter.js';
+import {
+  EcosystemLeaderboardAggregator,
+  type AnchorBatchInput,
+  type PillarWeights,
+} from './analytics/leaderboardAggregator.js';
+import { SignedAttestationEngine } from './analytics/signedAttestation.js';
 
 const VERSION = '0.1.0';
 const DEFAULT_PATH = 'stellar.toml';
@@ -317,7 +339,8 @@ type Format =
   | 'checkstyle'
   | 'markdown'
   | 'syslog'
-  | 'journald';
+  | 'journald'
+  | 'columnar';
 
 interface Cli {
   noSuggestions?: boolean;
@@ -464,6 +487,15 @@ USAGE
   stellar-toml-lint audit-bun-compat [--root <dir>] [--json] [--strict]
                                          Audit package exports and Node built-in usage
                                          against Bun's runtime compatibility matrix
+  stellar-toml-lint forensics --file <stellar.toml> [--dir <snapshots-dir>]
+                              [--since <date>] [--format table|markdown|json]
+                                         Reconstruct Git or archival timeline forensics
+                                         for a stellar.toml file
+  stellar-toml-lint aggregate-private --input <batch.json> --epsilon <number>
+                                      [--delta <number>] [--seed <number>]
+                                      [--format json|text]
+                                         Compute differentially private ecosystem
+                                         telemetry aggregates with budget accounting
   stellar-toml-lint verify-por-feed --domain <domain>
                                          Check Chainlink Proof of Reserve feeds
   stellar-toml-lint verify-solana-bridge --domain <domain>
@@ -905,6 +937,10 @@ const SUBCOMMANDS = new Set([
   'sandbox',
   'audit-rpc-parity',
   'verify-ledger-chain',
+  'history',
+  'export-ddl',
+  'leaderboard',
+  'attest',
   ...SUPPLY_CHAIN_COMMANDS,
 ]);
 
@@ -4027,6 +4063,8 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'trace-scp') return traceScpCommand(argv.slice(1));
   if (argv[0] === 'audit-wasm-simd') return auditWasmSimd(argv.slice(1));
   if (argv[0] === 'audit-bun-compat') return auditBunCompatCommand(argv.slice(1));
+  if (argv[0] === 'forensics') return forensicsCommand(argv.slice(1));
+  if (argv[0] === 'aggregate-private') return aggregatePrivateCommand(argv.slice(1));
   if (argv[0] === 'audit-wasm-memory') return auditWasmMemory(argv.slice(1));
   if (argv[0] === 'auth-tree') return authTreeCommand(argv.slice(1));
   if (argv[0] === 'audit-signature-replay' || argv[0] === '--audit-signature-replay') {
@@ -4052,6 +4090,10 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'init-ci') return initCiCommand(argv.slice(1));
   if (argv[0] === 'ci-report') return ciReportCommand(argv.slice(1));
   if (argv[0] === 'ci-scorecard') return ciScorecardCommand(argv.slice(1));
+  if (argv[0] === 'generate-terraform') return generateTerraformCommand(argv.slice(1));
+  if (argv[0] === 'generate-collection') return generateCollectionCommand(argv.slice(1));
+  if (argv[0] === 'verify-deeplinks') return verifyDeepLinksCommand(argv.slice(1));
+  if (argv.includes('--serve-rpc')) return serveRpcCommand(argv);
   if (argv[0] === 'audit-validator-rotation') return auditValidatorRotationCommand(argv.slice(1));
   if (argv[0] === 'verify-rate-headers') return verifyRateHeadersCommand(argv.slice(1));
   if (argv[0] === 'audit-flood-policy') return auditFloodPolicyCommand(argv.slice(1));
@@ -4825,6 +4867,27 @@ function render(
       return formatSyslog(result, name, { domain: cli.domain });
     case 'journald':
       return formatJournald(result, name, { domain: cli.domain });
+    case 'columnar': {
+      const exporter = new ColumnarAnalyticsExporter();
+      let parsedDoc: Record<string, unknown> | undefined;
+      if (source) {
+        try {
+          parsedDoc = parseToml(source) as Record<string, unknown>;
+        } catch {
+          parsedDoc = undefined;
+        }
+      }
+      const arrow = exporter.exportArrowJson([
+        {
+          runId: `${Date.now()}`,
+          domain: cli.domain ?? name,
+          file: name,
+          result,
+          parsed: parsedDoc,
+        },
+      ]);
+      return `${JSON.stringify(arrow, null, 2)}\n`;
+    }
     case 'text':
       return formatText(result, {
         filename: name,
@@ -5517,6 +5580,14 @@ async function runSubcommand(command: string, argv: string[]): Promise<number> {
     }
     case 'verify-ledger-chain':
       return runVerifyLedgerChain(argv);
+    case 'history':
+      return runHistorySubcommand(argv);
+    case 'export-ddl':
+      return runExportDdlSubcommand(argv);
+    case 'leaderboard':
+      return runLeaderboardSubcommand(argv);
+    case 'attest':
+      return runAttestSubcommand(argv);
     default:
       if (SUPPLY_CHAIN_COMMANDS.has(command)) return runSupplyChainCommand(command, argv);
       throw new Error(`Unknown command "${command}".`);
@@ -5731,7 +5802,8 @@ function isFormat(value: string): value is Format {
     value === 'checkstyle' ||
     value === 'markdown' ||
     value === 'syslog' ||
-    value === 'journald'
+    value === 'journald' ||
+    value === 'columnar'
   );
 }
 
@@ -6075,6 +6147,507 @@ async function watchFiles(
   return new Promise<number>(() => {
     process.on('SIGINT', () => process.exit(0));
   });
+}
+
+async function forensicsCommand(args: string[]): Promise<number> {
+  let filePath: string | undefined;
+  let dirPath: string | undefined;
+  let since: string | undefined;
+  let format: TimelineFormat = 'table';
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--file' && i + 1 < args.length) {
+      filePath = args[++i];
+    } else if (arg === '--dir' && i + 1 < args.length) {
+      dirPath = args[++i];
+    } else if (arg === '--since' && i + 1 < args.length) {
+      since = args[++i];
+    } else if (arg === '--format' && i + 1 < args.length) {
+      const next = args[++i];
+      if (next !== 'table' && next !== 'markdown' && next !== 'json') {
+        process.stderr.write(`Unsupported format "${next}". Expected table, markdown, or json.\n`);
+        return 2;
+      }
+      format = next;
+    } else if (arg === '--json') {
+      format = 'json';
+    } else {
+      process.stderr.write(
+        `Unknown option ${arg} for forensics\nUsage: stellar-toml-lint forensics --file <stellar.toml> [--dir <snapshots-dir>] [--since <date>] [--format table|markdown|json]\n`,
+      );
+      return 2;
+    }
+  }
+
+  if (!filePath && !dirPath) {
+    process.stderr.write('Missing --file <stellar.toml> or --dir <snapshots-dir> for forensics.\n');
+    return 2;
+  }
+
+  try {
+    const forensics = new TomlTimelineForensics();
+    const report = dirPath
+      ? forensics.analyzeArchiveDirectory(dirPath)
+      : forensics.analyzeGitHistory(filePath!, { since });
+    process.stdout.write(forensics.formatReport(report, format));
+    return report.silentSwapCount > 0 ? 1 : 0;
+  } catch (err) {
+    process.stderr.write(`Forensics error: ${message(err)}\n`);
+    return 2;
+  }
+}
+
+async function aggregatePrivateCommand(args: string[]): Promise<number> {
+  let inputPath: string | undefined;
+  let epsilon = 1.0;
+  let delta = 1e-5;
+  let seed: number | undefined;
+  let format: 'json' | 'text' = 'json';
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--input' && i + 1 < args.length) {
+      inputPath = args[++i];
+    } else if (arg === '--epsilon' && i + 1 < args.length) {
+      epsilon = Number(args[++i]);
+    } else if (arg === '--delta' && i + 1 < args.length) {
+      delta = Number(args[++i]);
+    } else if (arg === '--seed' && i + 1 < args.length) {
+      seed = Number(args[++i]);
+    } else if (arg === '--format' && i + 1 < args.length) {
+      const next = args[++i];
+      if (next !== 'json' && next !== 'text') {
+        process.stderr.write(`Unsupported format "${next}". Expected json or text.\n`);
+        return 2;
+      }
+      format = next;
+    } else {
+      process.stderr.write(
+        `Unknown option ${arg} for aggregate-private\nUsage: stellar-toml-lint aggregate-private --input <batch.json> --epsilon <number> [--delta <number>] [--seed <number>] [--format json|text]\n`,
+      );
+      return 2;
+    }
+  }
+
+  if (!inputPath) {
+    process.stderr.write('Missing --input <batch.json> for aggregate-private.\n');
+    return 2;
+  }
+
+  try {
+    const raw = await readFile(resolve(inputPath), 'utf8');
+    const parsed: unknown = JSON.parse(raw);
+    const records: AnchorTelemetryRecord[] = Array.isArray(parsed)
+      ? (parsed as AnchorTelemetryRecord[])
+      : typeof parsed === 'object' &&
+          parsed !== null &&
+          Array.isArray((parsed as { records?: unknown }).records)
+        ? (parsed as { records: AnchorTelemetryRecord[] }).records
+        : [];
+
+    const aggregator = new DifferentialPrivacyAggregator({ epsilon, delta, seed });
+    const report = aggregator.aggregateBatch(records);
+    if (format === 'text') {
+      process.stdout.write(formatPrivateReportText(report));
+    } else {
+      process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    }
+    return 0;
+  } catch (err) {
+    process.stderr.write(`Aggregate-private error: ${message(err)}\n`);
+    return 2;
+  }
+}
+
+async function runHistorySubcommand(argv: string[]): Promise<number> {
+  const action = argv[0];
+  const rest = argv.slice(1);
+  const args = parseSubcommandArgs(rest, [
+    '--domain',
+    '--db',
+    '--window',
+    '--retain-days',
+    '--format',
+    '--file',
+  ]);
+  const dbPath = args.values.get('--db') ?? join(process.cwd(), '.stellar-toml-audit.db');
+  const format = args.values.get('--format') ?? 'text';
+  const warehouse = new AuditHistoryWarehouse({ dbPath });
+  await warehouse.init();
+
+  try {
+    if (action === 'record') {
+      const file = args.values.get('--file') ?? args.positionals[0] ?? DEFAULT_PATH;
+      const domain = args.values.get('--domain') ?? basename(file);
+      const content = await readFile(file, 'utf8');
+      const result = lint(content, { domain });
+      const snapshot = warehouse.recordRun({ domain, file, content, result });
+      if (format === 'json') {
+        process.stdout.write(`${JSON.stringify(snapshot, null, 2)}\n`);
+      } else {
+        process.stdout.write(
+          `Recorded run #${snapshot.id} for ${snapshot.domain} (score: ${snapshot.readinessScore}, errors: ${snapshot.errorCount}, warnings: ${snapshot.warningCount})\n`,
+        );
+      }
+      return 0;
+    }
+
+    if (action === 'trend') {
+      const domain = args.values.get('--domain');
+      if (!domain) throw new Error('history trend requires --domain <domain>.');
+      const rawWindow = args.values.get('--window') ?? '30d';
+      const windowVal: TrendWindow =
+        rawWindow === '7d' || rawWindow === '30d' || rawWindow === '90d'
+          ? rawWindow
+          : Number(rawWindow);
+      const trend = warehouse.getScoreTrend(domain, windowVal);
+      const regression = warehouse.detectRegression(domain);
+      if (format === 'json') {
+        process.stdout.write(`${JSON.stringify({ trend, regression }, null, 2)}\n`);
+      } else {
+        process.stdout.write(renderTrendText(trend, regression));
+      }
+      return regression.detected ? 1 : 0;
+    }
+
+    if (action === 'prune') {
+      const retainDays = Number(args.values.get('--retain-days') ?? '90');
+      const deleted = warehouse.prune(retainDays);
+      if (format === 'json') {
+        process.stdout.write(`${JSON.stringify({ deleted, retainDays }, null, 2)}\n`);
+      } else {
+        process.stdout.write(`Pruned ${deleted} audit run(s) older than ${retainDays} day(s).\n`);
+      }
+      return 0;
+    }
+
+    throw new Error(`Unknown history action "${action ?? ''}". Expected record, trend, or prune.`);
+  } finally {
+    warehouse.close();
+  }
+}
+
+async function runExportDdlSubcommand(argv: string[]): Promise<number> {
+  const args = parseSubcommandArgs(argv, ['--dialect']);
+  const dialect = (args.values.get('--dialect') ?? 'duckdb') as SqlDialect;
+  const exporter = new ColumnarAnalyticsExporter();
+  process.stdout.write(exporter.generateDdl(dialect));
+  return 0;
+}
+
+async function runLeaderboardSubcommand(argv: string[]): Promise<number> {
+  const args = parseSubcommandArgs(argv, ['--input', '--format', '--policy']);
+  const inputPath = args.values.get('--input');
+  if (!inputPath) {
+    throw new Error('leaderboard requires --input <batch-results.json>.');
+  }
+  const format = args.values.get('--format') ?? 'md';
+  const raw = JSON.parse(await readFile(inputPath, 'utf8')) as AnchorBatchInput[];
+
+  let weights: Partial<PillarWeights> | undefined;
+  const policyPath = args.values.get('--policy');
+  if (policyPath) {
+    const policy = JSON.parse(await readFile(policyPath, 'utf8')) as {
+      weights?: Partial<PillarWeights>;
+    };
+    weights = policy.weights;
+  }
+
+  const aggregator = new EcosystemLeaderboardAggregator({ weights });
+  const report = aggregator.aggregate(raw);
+
+  if (format === 'json') {
+    process.stdout.write(aggregator.renderJson(report));
+  } else if (format === 'html') {
+    process.stdout.write(aggregator.renderHtml(report));
+  } else {
+    process.stdout.write(aggregator.renderMarkdown(report));
+  }
+  return 0;
+}
+
+async function runAttestSubcommand(argv: string[]): Promise<number> {
+  const action = argv[0];
+  const rest = argv.slice(1);
+  const engine = new SignedAttestationEngine();
+
+  if (action === 'sign') {
+    const args = parseSubcommandArgs(rest, [
+      '--file',
+      '--key-file',
+      '--domain',
+      '--preset',
+      '--ttl',
+      '--format',
+    ]);
+    const file = args.values.get('--file') ?? args.positionals[0] ?? DEFAULT_PATH;
+    const keyFile = args.values.get('--key-file');
+    const envKey = process.env.STELLAR_TOML_LINT_ATTEST_KEY;
+    const privateKey = keyFile ? await readFile(keyFile, 'utf8') : envKey;
+    if (!privateKey) {
+      throw new Error(
+        'attest sign requires a signing key via STELLAR_TOML_LINT_ATTEST_KEY env var or --key-file <path>.',
+      );
+    }
+
+    const tomlContent = await readFile(file, 'utf8');
+    const domain = args.values.get('--domain') ?? basename(file);
+    const preset = args.values.get('--preset') ?? 'default';
+    const ttlSeconds = args.values.get('--ttl') ? Number(args.values.get('--ttl')) : undefined;
+    const result = lint(tomlContent, { domain });
+    const errorCount = result.diagnostics.filter((d) => d.severity === 'error').length;
+    const warningCount = result.diagnostics.filter((d) => d.severity === 'warning').length;
+
+    const receipt = engine.sign({
+      tomlContent,
+      linterVersion: VERSION,
+      preset,
+      passed: result.ok,
+      errorCount,
+      warningCount,
+      subjectDomain: domain,
+      ttlSeconds,
+      privateKey,
+    });
+
+    const format = args.values.get('--format') ?? 'json';
+    if (format === 'text') {
+      process.stdout.write(`${receipt.jws}\n`);
+    } else {
+      process.stdout.write(`${JSON.stringify(receipt, null, 2)}\n`);
+    }
+    return 0;
+  }
+
+  if (action === 'verify') {
+    const args = parseSubcommandArgs(rest, ['--receipt', '--file', '--pubkey', '--format']);
+    const receiptArg = args.values.get('--receipt');
+    const file = args.values.get('--file');
+    const pubkeyArg = args.values.get('--pubkey');
+    if (!receiptArg || !file || !pubkeyArg) {
+      throw new Error(
+        'attest verify requires --receipt <jws>, --file <stellar.toml>, and --pubkey <key>.',
+      );
+    }
+
+    let jws = receiptArg;
+    if (!receiptArg.includes('.')) {
+      jws = (await readFile(receiptArg, 'utf8')).trim();
+    }
+    let publicKey = pubkeyArg;
+    if (
+      !pubkeyArg.startsWith('G') &&
+      !pubkeyArg.startsWith('-----BEGIN') &&
+      !pubkeyArg.startsWith('{')
+    ) {
+      publicKey = (await readFile(pubkeyArg, 'utf8')).trim();
+    }
+
+    const tomlContent = await readFile(file, 'utf8');
+    const verification = engine.verify({ jws, tomlContent, publicKey });
+    const format = args.values.get('--format') ?? 'json';
+    if (format === 'text') {
+      process.stdout.write(
+        verification.valid
+          ? `VALID attestation for ${verification.payload?.subjectDomain}\n`
+          : `INVALID attestation: ${verification.reason}\n`,
+      );
+    } else {
+      process.stdout.write(`${JSON.stringify(verification, null, 2)}\n`);
+    }
+    return verification.valid ? 0 : 1;
+  }
+
+  throw new Error(`Unknown attest action "${action ?? ''}". Expected sign or verify.`);
+}
+
+async function generateTerraformCommand(args: string[]): Promise<number> {
+  let tomlPath: string | undefined;
+  let provider: TerraformCloudProvider = 'aws';
+  let outPath: string | undefined;
+  let domain: string | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--provider' && args[i + 1]) {
+      const val = args[++i]!;
+      if (val !== 'aws' && val !== 'cloudflare' && val !== 'gcp') {
+        process.stderr.write(
+          `Error: Unsupported provider "${val}". Expected aws, cloudflare, or gcp.\n`,
+        );
+        return 2;
+      }
+      provider = val;
+    } else if (arg === '--out' && args[i + 1]) {
+      outPath = args[++i];
+    } else if (arg === '--domain' && args[i + 1]) {
+      domain = args[++i];
+    } else if (!arg.startsWith('-') && !tomlPath) {
+      tomlPath = arg;
+    }
+  }
+
+  if (!tomlPath) {
+    process.stderr.write(
+      'Usage: stellar-toml-lint generate-terraform <stellar.toml> --provider <aws|cloudflare|gcp> [--out <file>]\n',
+    );
+    return 2;
+  }
+
+  const source = await readFile(tomlPath, 'utf8');
+  const generator = new TerraformHclGenerator();
+  const result = generator.generateFromToml(source, { provider, domain });
+
+  if (outPath) {
+    await mkdir(dirname(resolve(outPath)), { recursive: true });
+    await writeFile(outPath, result.hcl, 'utf8');
+    process.stdout.write(`Wrote Terraform HCL (${provider}) to ${outPath}\n`);
+  } else {
+    process.stdout.write(result.hcl);
+  }
+  return result.sanityCheck.valid ? 0 : 1;
+}
+
+async function serveRpcCommand(args: string[]): Promise<number> {
+  let port = 8787;
+  let host = '127.0.0.1';
+  let bearerToken: string | undefined;
+  let maxBodyBytes: number | undefined;
+  let maxBatchSize: number | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--port' && args[i + 1]) {
+      port = Number(args[++i]);
+    } else if (arg === '--host' && args[i + 1]) {
+      host = args[++i]!;
+    } else if (arg === '--token' && args[i + 1]) {
+      bearerToken = args[++i];
+    } else if (arg === '--max-body-bytes' && args[i + 1]) {
+      maxBodyBytes = Number(args[++i]);
+    } else if (arg === '--max-batch-size' && args[i + 1]) {
+      maxBatchSize = Number(args[++i]);
+    }
+  }
+
+  const server = new JsonRpcLintServer({
+    host,
+    port,
+    bearerToken,
+    maxBodyBytes,
+    maxBatchSize,
+  });
+  const bound = await server.start();
+  process.stdout.write(
+    `stellar-toml-lint JSON-RPC 2.0 server listening on http://${bound.host}:${bound.port}\n`,
+  );
+
+  return new Promise<number>((resolveExit) => {
+    const shutdown = () => {
+      void server.stop().then(() => resolveExit(0));
+    };
+    process.once('SIGINT', shutdown);
+    process.once('SIGTERM', shutdown);
+  });
+}
+
+async function generateCollectionCommand(args: string[]): Promise<number> {
+  let tomlPath: string | undefined;
+  let format: CollectionFormat = 'postman';
+  let outPath: string | undefined;
+  let deterministic = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--format' && args[i + 1]) {
+      const val = args[++i]!;
+      if (val !== 'postman' && val !== 'bruno') {
+        process.stderr.write(`Error: Unsupported format "${val}". Expected postman or bruno.\n`);
+        return 2;
+      }
+      format = val;
+    } else if (arg === '--out' && args[i + 1]) {
+      outPath = args[++i];
+    } else if (arg === '--deterministic') {
+      deterministic = true;
+    } else if (!arg.startsWith('-') && !tomlPath) {
+      tomlPath = arg;
+    }
+  }
+
+  if (!tomlPath) {
+    process.stderr.write(
+      'Usage: stellar-toml-lint generate-collection <stellar.toml> --format postman|bruno [--out <path>] [--deterministic]\n',
+    );
+    return 2;
+  }
+
+  const source = await readFile(tomlPath, 'utf8');
+  const exporter = new ApiCollectionExporter();
+
+  if (format === 'postman') {
+    const collection = exporter.exportPostmanFromToml(source, { deterministic });
+    const json = JSON.stringify(collection, null, 2) + '\n';
+    if (outPath) {
+      await mkdir(dirname(resolve(outPath)), { recursive: true });
+      await writeFile(outPath, json, 'utf8');
+      process.stdout.write(`Wrote Postman v2.1 collection to ${outPath}\n`);
+    } else {
+      process.stdout.write(json);
+    }
+    return 0;
+  }
+
+  const workspace = exporter.exportBrunoFromToml(source, { deterministic });
+  if (outPath) {
+    const files = exporter.writeBrunoWorkspace(workspace, outPath);
+    process.stdout.write(`Wrote ${files.length} Bruno workspace files to ${outPath}\n`);
+  } else {
+    process.stdout.write(JSON.stringify(workspace, null, 2) + '\n');
+  }
+  return 0;
+}
+
+async function verifyDeepLinksCommand(args: string[]): Promise<number> {
+  let domain: string | undefined;
+  let asJson = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--domain' && args[i + 1]) {
+      domain = args[++i];
+    } else if (arg === '--json') {
+      asJson = true;
+    }
+  }
+
+  if (!domain) {
+    process.stderr.write('Usage: stellar-toml-lint verify-deeplinks --domain <domain> [--json]\n');
+    return 2;
+  }
+
+  const verifier = new MobileDeepLinkVerifier();
+  const result = await verifier.verify(domain);
+
+  if (asJson) {
+    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+  } else {
+    process.stdout.write(
+      `Deep-link verification for ${result.domain}: ${result.valid ? 'PASS' : 'FAIL'}\n`,
+    );
+    process.stdout.write(
+      `  Android (${result.android.url}): ${result.android.valid ? 'OK' : 'FAIL'}\n`,
+    );
+    process.stdout.write(`  iOS     (${result.ios.url}): ${result.ios.valid ? 'OK' : 'FAIL'}\n`);
+    for (const d of result.diagnostics) {
+      process.stdout.write(
+        `  [${d.severity.toUpperCase()}] (${d.platform}) ${d.code}: ${d.message}\n`,
+      );
+    }
+  }
+
+  return result.valid ? 0 : 1;
 }
 
 async function initCommand(args: string[]): Promise<number> {
