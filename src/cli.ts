@@ -5274,7 +5274,7 @@ async function runSubcommand(command: string, argv: string[]): Promise<number> {
         Number(args.values.get('--timeout-ms') ?? 5000),
         Number(args.values.get('--max-lag') ?? 3),
       ).run(urls);
-      console.log(JSON.stringify(report, null, 2));
+      process.stdout.write(JSON.stringify(report, null, 2) + '\n');
       return report.failures.length || report.providers.some((row) => row.diagnostics.length)
         ? 1
         : 0;
