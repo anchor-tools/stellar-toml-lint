@@ -5,6 +5,9 @@
 //! diagnostics are identical to the Node CLI's.
 //!
 //! ```no_run
+//! # // `Linter::from_file` needs the default `wasmtime` feature.
+//! # #[cfg(feature = "wasmtime")]
+//! # fn main() -> Result<(), stellar_toml_lint::LintError> {
 //! use stellar_toml_lint::{Linter, LintOptions};
 //!
 //! let linter = Linter::from_file("stellar-toml-lint.wasm")?;
@@ -17,7 +20,10 @@
 //!     eprintln!("{}: {}", diagnostic.rule, diagnostic.message);
 //! }
 //! assert!(report.ok);
-//! # Ok::<(), stellar_toml_lint::LintError>(())
+//! # Ok(())
+//! # }
+//! # #[cfg(not(feature = "wasmtime"))]
+//! # fn main() {}
 //! ```
 //!
 //! The wire protocol is described in `bindings/ABI.md`. Disable the default
