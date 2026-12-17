@@ -40,7 +40,7 @@ import {
   renderFeeVersionMarkdown,
 } from './horizon/rpcFeeVersionTester.js';
 import { AUDIT_COMMANDS, runAuditCommand } from './horizon/auditCommands.js';
-import { assertKnownRule, loadConfig } from './config.js';
+import { CONFIG_FILENAME, assertKnownRule, loadConfig } from './config.js';
 import { loadPluginRules } from './engine/ruleLoader.js';
 import { lint, lintDomain, finalize, followTomlPointers } from './lint.js';
 import { checkNetworkAccounts } from './network-checks.js';
@@ -79,6 +79,40 @@ import {
   formatText,
 } from './reporters.js';
 import { expandGlob, hasMagic } from './glob.js';
+import {
+  PolicyEffectivenessAnalyzer,
+  renderDirectives,
+  renderProfile,
+  renderTrace,
+  type ConfigLayer,
+  type PolicyPackRules,
+} from './analytics/policyEffectiveness.js';
+import {
+  ComplianceControlMapper,
+  FRAMEWORKS,
+  parseFrameworks,
+  renderCompliancePacket,
+  sha256Hex,
+  type AuditCheckResult,
+  type EvidenceDiagnostic,
+  type Framework,
+} from './analytics/complianceControlMapper.js';
+import {
+  CdnCacheCoherenceDetector,
+  assertProbeUrl,
+  renderCdnReport,
+  type CdnProbeTarget,
+} from './resilience/cdnCoherenceDetector.js';
+import {
+  DEFAULT_DOH_ENDPOINTS,
+  SplitHorizonDnsChecker,
+  createDohResolver,
+  createSystemResolver,
+  extractHosts,
+  renderSplitHorizonReport,
+  type DnsResolver,
+  type HostRef,
+} from './resilience/splitHorizonDnsChecker.js';
 import { checkDisplayDecimals, rpcUrlFor } from './rules/display-decimals-audit.js';
 import { checkHorizon } from './rules/horizon-check.js';
 import { checkSep38 } from './rules/sep38-endpoints.js';
@@ -328,10 +362,13 @@ type Format =
   | 'markdown'
   | 'syslog'
   | 'journald'
-  | 'columnar';
+  | 'columnar'
+  | 'compliance-matrix';
 
 interface Cli {
   noSuggestions?: boolean;
+  /** `--framework`: the control frameworks `--format compliance-matrix` covers. */
+  framework?: Framework[];
   paths: string[];
   domain?: string;
   format: Format;
@@ -497,6 +534,29 @@ USAGE
                               [--rpc-url <url>] [--format text|json]
                                          Parse a Soroban transaction envelope and
                                          render its authorization call tree
+  stellar-toml-lint audit-config [--preset <name>] [--config <file>] [--policy <file>]
+                              [--off|--warn|--error <rule>] [--unused-disables] [--profile-rules]
+                              [--slow-ms <n>] [--strict] [--format text|json] [file...]
+                                         Trace which layer decides each rule's severity (preset,
+                                         config, policy, CLI), flag security rules a layer
+                                         silences, find inline stellar-toml-lint-disable
+                                         directives that suppress nothing, and profile how often
+                                         and how slowly each rule runs. Exit 1 on an error finding
+  stellar-toml-lint compliance-evidence --input <report.json> [--framework soc2|iso27001|nist-csf|all]
+                              [--format markdown|json] [--timestamp <iso>]
+                                         Map a --format json report (and any "checks") onto NIST
+                                         CSF 2.0, SOC 2 and ISO 27001 controls as an auditor-ready
+                                         evidence packet. Exit 1 when a control fails
+  stellar-toml-lint audit-cdn-cache --domain <domain> [--edge-urls <list>] [--edge-host <host>]
+                              [--max-ttl <s>] [--timeout <ms>] [--concurrency <n>] [--format text|json]
+                                         Fetch stellar.toml from the public name and from each edge,
+                                         compare digests, ETags and cache headers, and flag split-brain
+                                         edges, long TTLs and CORS cached without Vary: Origin
+  stellar-toml-lint audit-split-dns (--domain <domain> | --file <stellar.toml>) [--host <name>]
+                              [--doh <name=url>] [--no-system] [--ttl-skew <s>] [--format text|json]
+                                         Resolve every stellar.toml hostname through the system
+                                         resolver and public DNS-over-HTTPS resolvers, and report
+                                         private leaks, CNAME and TXT conflicts and TTL skew
   stellar-toml-lint audit-signature-replay --file <path.wasm> [--format text|json]
                                          Detect signature verification that lacks
                                          nonce, domain separation or expiration
@@ -578,7 +638,10 @@ OPTIONS
                           ORG_URL same-domain checks. Fetches unless files are given.
   -f, --format <fmt>      text (default), json, ndjson, sarif, github, junit, html,
                           checkstyle, markdown (for GitHub step summaries),
-                          syslog (RFC 5424), or journald (JSON lines for systemd)
+                          syslog (RFC 5424), journald (JSON lines for systemd),
+                          or compliance-matrix (SOC 2 / ISO 27001 / NIST CSF evidence)
+      --framework <list>  With --format compliance-matrix: soc2, iso27001, nist-csf, a
+                          comma list, or all (default)
       --strict            Treat warnings as errors
       --max-warnings <n>  Fail if warnings exceed n
       --off <rule>        Disable a rule (repeatable)
@@ -1791,6 +1854,447 @@ async function authTreeCommand(args: string[]): Promise<number> {
     process.stderr.write(`${message(error)}\n`);
     return 2;
   }
+}
+
+/** Parses `--format text|json` for the audit subcommands below. */
+function readOutputFormat(value: string, command: string): 'text' | 'json' {
+  if (value !== 'text' && value !== 'json')
+    throw new UsageError(`Unknown format ${value} for ${command}`);
+  return value;
+}
+
+/** A mistake in how a subcommand was invoked: printed as is, exit code 2. */
+class UsageError extends Error {}
+
+/** Looks for `.stellartomlrc.json` in `startDir` and its parents. */
+async function findConfigFile(startDir: string): Promise<string | undefined> {
+  let dir = resolve(startDir);
+  for (;;) {
+    const candidate = join(dir, CONFIG_FILENAME);
+    if (
+      await stat(candidate).then(
+        (s) => s.isFile(),
+        () => false,
+      )
+    )
+      return candidate;
+    const parent = dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
+/** Reads the `rules` of a config file without rejecting unknown ids, so the audit can report them. */
+async function readConfigRules(path: string): Promise<RuleOverrides> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await readFile(path, 'utf8'));
+  } catch (error) {
+    throw new UsageError(`Cannot read ${path}: ${message(error)}`);
+  }
+  const rules = (raw as { rules?: unknown } | null)?.rules ?? {};
+  if (typeof rules !== 'object' || rules === null || Array.isArray(rules)) {
+    throw new UsageError(`${path}: "rules" must be an object`);
+  }
+  const out: RuleOverrides = {};
+  for (const [id, setting] of Object.entries(rules)) {
+    if (setting !== 'off' && setting !== 'error' && setting !== 'warning' && setting !== 'info') {
+      throw new UsageError(`${path}: rule "${id}" must be off, error, warning or info`);
+    }
+    out[id] = setting;
+  }
+  return out;
+}
+
+/**
+ * `stellar-toml-lint audit-config [--preset <name>] [--config <file>] [--policy <file>]
+ * [--off|--warn|--error <rule>] [--unused-disables] [--profile-rules] [--slow-ms <n>]
+ * [--strict] [--format text|json] [file...]`
+ *
+ * Exit 1 when a finding is an error (or any finding, with `--strict`), 2 for a usage error.
+ */
+async function auditConfigCommand(args: string[]): Promise<number> {
+  let presetName: PresetName | undefined;
+  let configPath: string | undefined;
+  const policyPaths: string[] = [];
+  const cliRules: RuleOverrides = {};
+  let unusedDisables = false;
+  let profileRules = false;
+  let strict = false;
+  let json = false;
+  let slowMs: number | undefined;
+  const inputs: string[] = [];
+
+  try {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--preset') presetName = resolvePreset(requireValue(args, ++i, arg)).name;
+      else if (arg === '--config') configPath = requireValue(args, ++i, arg);
+      else if (arg === '--policy') policyPaths.push(requireValue(args, ++i, arg));
+      else if (arg === '--off' || arg === '--warn' || arg === '--error') {
+        cliRules[requireValue(args, ++i, arg)] =
+          arg === '--off' ? 'off' : arg === '--warn' ? 'warning' : 'error';
+      } else if (arg === '--unused-disables' || arg === '--report-unused-disable-directives') {
+        unusedDisables = true;
+      } else if (arg === '--profile-rules') profileRules = true;
+      else if (arg === '--strict') strict = true;
+      else if (arg === '--json') json = true;
+      else if (arg === '--format')
+        json = readOutputFormat(requireValue(args, ++i, arg), 'audit-config') === 'json';
+      else if (arg === '--slow-ms') {
+        slowMs = Number(requireValue(args, ++i, arg));
+        if (!Number.isFinite(slowMs) || slowMs < 0)
+          throw new UsageError('--slow-ms expects a non-negative number');
+      } else if (arg.startsWith('-')) {
+        throw new UsageError(`Unknown option ${arg} for audit-config`);
+      } else inputs.push(arg);
+    }
+
+    const files =
+      unusedDisables || profileRules
+        ? await expandInputs(inputs.length > 0 ? inputs : [DEFAULT_PATH])
+        : [];
+
+    const layers: ConfigLayer[] = [];
+    if (presetName !== undefined) {
+      layers.push({
+        name: `preset:${presetName}`,
+        kind: 'preset',
+        rules: PRESETS[presetName].rules,
+      });
+    }
+    const configFile =
+      configPath ??
+      (await findConfigFile(files[0] !== undefined ? dirname(resolve(files[0])) : process.cwd()));
+    if (configFile !== undefined) {
+      layers.push({
+        name: basename(configFile),
+        kind: 'config',
+        rules: await readConfigRules(resolve(configFile)),
+      });
+    }
+    const policies: PolicyPackRules[] = [];
+    for (const path of policyPaths) {
+      const policy = await loadPolicy(path);
+      policies.push({
+        name: policy.name,
+        rules: policy.rules.map((r) => ({ id: r.id, severity: r.severity })),
+      });
+    }
+    if (Object.keys(cliRules).length > 0)
+      layers.push({ name: 'command line', kind: 'cli', rules: cliRules });
+
+    const analyzer = new PolicyEffectivenessAnalyzer();
+    const trace = analyzer.trace(layers, policies);
+    const sources = await Promise.all(
+      files.map(async (name) => ({ name, source: await readFile(resolve(name), 'utf8') })),
+    );
+
+    const directives = unusedDisables
+      ? sources.map((f) => ({
+          file: f.name,
+          ...analyzer.analyzeDirectives(f.source, { file: f.name, rules: trace.effective }),
+        }))
+      : undefined;
+    const profile = profileRules
+      ? analyzer.profile(sources, {
+          rules: trace.effective,
+          ...(slowMs !== undefined ? { slowMs } : {}),
+        })
+      : undefined;
+
+    if (json) {
+      process.stdout.write(
+        `${JSON.stringify({ trace, ...(directives !== undefined ? { directives } : {}), ...(profile !== undefined ? { profile } : {}) }, null, 2)}\n`,
+      );
+    } else {
+      process.stdout.write(renderTrace(trace));
+      for (const d of directives ?? [])
+        process.stdout.write(`\n${d.file}\n${renderDirectives(d.directives, d.findings)}`);
+      if (profile !== undefined) process.stdout.write(`\n${renderProfile(profile)}`);
+    }
+    const findings = [...trace.findings, ...(directives ?? []).flatMap((d) => d.findings)];
+    return findings.some((f) => f.severity === 'error' || (strict && f.severity === 'warning'))
+      ? 1
+      : 0;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/**
+ * `stellar-toml-lint compliance-evidence --input <report.json> [--framework <list>]
+ * [--format markdown|json] [--timestamp <iso>]`
+ *
+ * The input is a `--format json` report, optionally with a `checks` array of audit results
+ * (`{ "id": "audit-ciphers", "status": "pass" }`). Exit 1 when a control fails, 2 for a usage error.
+ */
+async function complianceEvidenceCommand(args: string[]): Promise<number> {
+  let input: string | undefined;
+  let frameworks: Framework[] = [...FRAMEWORKS];
+  let json = false;
+  let timestamp: string | undefined;
+  try {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--input') input = requireValue(args, ++i, arg);
+      else if (arg === '--framework') frameworks = parseFrameworks(requireValue(args, ++i, arg));
+      else if (arg === '--timestamp') timestamp = requireValue(args, ++i, arg);
+      else if (arg === '--format') {
+        const format = requireValue(args, ++i, arg);
+        if (format !== 'markdown' && format !== 'json')
+          throw new UsageError(`Unknown format ${format} for compliance-evidence`);
+        json = format === 'json';
+      } else throw new UsageError(`Unknown option ${arg} for compliance-evidence`);
+    }
+    if (input === undefined) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint compliance-evidence --input <report.json> [--framework soc2|iso27001|nist-csf|all] [--format markdown|json] [--timestamp <iso>]\n',
+      );
+      return 2;
+    }
+    if (timestamp !== undefined && Number.isNaN(Date.parse(timestamp))) {
+      throw new UsageError('--timestamp must be an ISO 8601 date and time');
+    }
+    const text = await readFile(resolve(input), 'utf8');
+    let raw: { file?: unknown; diagnostics?: unknown; checks?: unknown };
+    try {
+      raw = JSON.parse(text) as typeof raw;
+    } catch (error) {
+      throw new UsageError(`${input} is not valid JSON: ${message(error)}`);
+    }
+    if (typeof raw !== 'object' || raw === null || !Array.isArray(raw.diagnostics)) {
+      throw new UsageError(`${input} is not a --format json report: it has no "diagnostics" array`);
+    }
+    const severities = ['error', 'warning', 'info'];
+    const diagnostics: EvidenceDiagnostic[] = raw.diagnostics.map((d: unknown, index: number) => {
+      const item = d as {
+        rule?: unknown;
+        severity?: unknown;
+        position?: { line?: unknown; column?: unknown };
+      };
+      if (
+        typeof item?.rule !== 'string' ||
+        typeof item.severity !== 'string' ||
+        !severities.includes(item.severity)
+      ) {
+        throw new UsageError(
+          `${input}: diagnostics[${index}] needs a "rule" and a severity of error, warning or info`,
+        );
+      }
+      const position = item.position;
+      return {
+        rule: item.rule,
+        severity: item.severity as EvidenceDiagnostic['severity'],
+        ...(typeof position?.line === 'number' && typeof position.column === 'number'
+          ? { position: { line: position.line, column: position.column } }
+          : {}),
+      };
+    });
+    const checks: AuditCheckResult[] = [];
+    for (const [index, c] of (Array.isArray(raw.checks) ? raw.checks : []).entries()) {
+      const item = c as Partial<AuditCheckResult> | null;
+      if (
+        typeof item?.id !== 'string' ||
+        (item.status !== 'pass' && item.status !== 'fail' && item.status !== 'warning')
+      ) {
+        throw new UsageError(
+          `${input}: checks[${index}] needs an "id" and a status of pass, fail or warning`,
+        );
+      }
+      checks.push({
+        id: item.id,
+        status: item.status,
+        ...(typeof item.detail === 'string' ? { detail: item.detail } : {}),
+        ...(typeof item.timestamp === 'string' ? { timestamp: item.timestamp } : {}),
+      });
+    }
+    const mapper = new ComplianceControlMapper({ rules: allRules });
+    const packet = mapper.build(
+      { file: typeof raw.file === 'string' ? raw.file : input, diagnostics, checks },
+      {
+        frameworks,
+        artifact: { name: input, sha256: sha256Hex(text) },
+        generatedAt: timestamp ?? new Date().toISOString(),
+      },
+    );
+    process.stdout.write(
+      json ? `${JSON.stringify(packet, null, 2)}\n` : renderCompliancePacket(packet),
+    );
+    return packet.summary.fail > 0 ? 1 : 0;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/** Splits a comma list, trimming and dropping empty items. */
+function splitList(value: string): string[] {
+  return value
+    .split(',')
+    .map((v) => v.trim())
+    .filter((v) => v !== '');
+}
+
+/** Reads a positive integer option, or throws a usage error. */
+function positiveInt(value: string, flag: string): number {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n <= 0)
+    throw new UsageError(`${flag} expects a positive whole number`);
+  return n;
+}
+
+/**
+ * `stellar-toml-lint audit-cdn-cache --domain <domain> [--edge-urls <list>] [--edge-host <host>]
+ * [--max-ttl <s>] [--timeout <ms>] [--concurrency <n>] [--format text|json]`
+ *
+ * Exit 1 when the endpoints disagree or a cache-header error is found, 2 for a usage error.
+ */
+async function auditCdnCacheCommand(args: string[]): Promise<number> {
+  let domain: string | undefined;
+  let edgeUrls: string[] = [];
+  let edgeHost: string | undefined;
+  let maxTtl: number | undefined;
+  let timeout: number | undefined;
+  let concurrency: number | undefined;
+  let json = false;
+  try {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--domain') domain = requireValue(args, ++i, arg);
+      else if (arg === '--edge-urls') edgeUrls = splitList(requireValue(args, ++i, arg));
+      else if (arg === '--edge-host') edgeHost = requireValue(args, ++i, arg);
+      else if (arg === '--max-ttl') maxTtl = positiveInt(requireValue(args, ++i, arg), arg);
+      else if (arg === '--timeout') timeout = positiveInt(requireValue(args, ++i, arg), arg);
+      else if (arg === '--concurrency')
+        concurrency = positiveInt(requireValue(args, ++i, arg), arg);
+      else if (arg === '--json') json = true;
+      else if (arg === '--format')
+        json = readOutputFormat(requireValue(args, ++i, arg), 'audit-cdn-cache') === 'json';
+      else throw new UsageError(`Unknown option ${arg} for audit-cdn-cache`);
+    }
+    if (domain === undefined) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint audit-cdn-cache --domain <domain> [--edge-urls <list>] [--edge-host <host>] [--max-ttl <s>] [--timeout <ms>] [--concurrency <n>] [--format text|json]\n',
+      );
+      return 2;
+    }
+    const base = domain.includes('://') ? domain.replace(/\/+$/u, '') : `https://${domain}`;
+    const publicUrl = `${base}/.well-known/stellar.toml`;
+    assertProbeUrl(publicUrl);
+    const targets: CdnProbeTarget[] = [{ name: 'public', url: publicUrl }];
+    const used = new Set(['public']);
+    for (const url of edgeUrls) {
+      const parsed = assertProbeUrl(url);
+      let name = parsed.host;
+      for (let n = 2; used.has(name); n++) name = `${parsed.host}#${n}`;
+      used.add(name);
+      targets.push({ name, url, ...(edgeHost !== undefined ? { hostHeader: edgeHost } : {}) });
+    }
+    const detector = new CdnCacheCoherenceDetector({
+      ...(maxTtl !== undefined ? { maxTtlSeconds: maxTtl } : {}),
+      ...(timeout !== undefined ? { timeoutMs: timeout } : {}),
+      ...(concurrency !== undefined ? { concurrency } : {}),
+    });
+    const report = await detector.audit(domain, targets);
+    process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : renderCdnReport(report));
+    return report.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/**
+ * `stellar-toml-lint audit-split-dns (--domain <domain> | --file <stellar.toml>) [--host <name>]
+ * [--doh <name=url>] [--no-system] [--ttl-skew <s>] [--format text|json]`
+ *
+ * Exit 1 when an inconsistency is an error, 2 for a usage error.
+ */
+async function auditSplitDnsCommand(args: string[]): Promise<number> {
+  let domain: string | undefined;
+  let file: string | undefined;
+  const extraHosts: string[] = [];
+  const dohSpecs: string[] = [];
+  let useSystem = true;
+  let ttlSkew: number | undefined;
+  let json = false;
+  try {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--domain') domain = requireValue(args, ++i, arg);
+      else if (arg === '--file') file = requireValue(args, ++i, arg);
+      else if (arg === '--host') extraHosts.push(requireValue(args, ++i, arg).toLowerCase());
+      else if (arg === '--doh') dohSpecs.push(requireValue(args, ++i, arg));
+      else if (arg === '--no-system') useSystem = false;
+      else if (arg === '--ttl-skew') ttlSkew = positiveInt(requireValue(args, ++i, arg), arg);
+      else if (arg === '--json') json = true;
+      else if (arg === '--format')
+        json = readOutputFormat(requireValue(args, ++i, arg), 'audit-split-dns') === 'json';
+      else throw new UsageError(`Unknown option ${arg} for audit-split-dns`);
+    }
+    if (domain === undefined && file === undefined && extraHosts.length === 0) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint audit-split-dns (--domain <domain> | --file <stellar.toml>) [--host <name>] [--doh <name=url>] [--no-system] [--ttl-skew <s>] [--format text|json]\n',
+      );
+      return 2;
+    }
+
+    const hosts: HostRef[] = [];
+    let text: string | undefined;
+    if (file !== undefined) text = await readFile(resolve(file), 'utf8');
+    else if (domain !== undefined) {
+      const host = domain.replace(/^https?:\/\//u, '').replace(/\/.*$/u, '');
+      const response = await fetch(`https://${host}/.well-known/stellar.toml`, {
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok)
+        throw new UsageError(
+          `https://${host}/.well-known/stellar.toml returned HTTP ${response.status}`,
+        );
+      text = await response.text();
+    }
+    if (text !== undefined) hosts.push(...extractHosts(parseToml(text) as Record<string, unknown>));
+    for (const host of extraHosts) hosts.push({ host, key: '--host', sep: 'n/a' });
+
+    const resolvers: DnsResolver[] = [];
+    if (useSystem) resolvers.push(createSystemResolver());
+    const endpoints = dohSpecs.length > 0 ? dohSpecs.map(parseDohSpec) : DEFAULT_DOH_ENDPOINTS;
+    const names = new Set(resolvers.map((r) => r.name));
+    for (const endpoint of endpoints) {
+      let name = endpoint.name;
+      for (let n = 2; names.has(name); n++) name = `${endpoint.name}#${n}`;
+      names.add(name);
+      resolvers.push(createDohResolver({ ...endpoint, name }));
+    }
+    if (resolvers.length < 2)
+      throw new UsageError(
+        'Comparing needs at least two resolvers: use --doh twice, or leave the system resolver on.',
+      );
+
+    const checker = new SplitHorizonDnsChecker({
+      resolvers,
+      ...(ttlSkew !== undefined ? { ttlSkewSeconds: ttlSkew } : {}),
+    });
+    const report = await checker.check(hosts);
+    process.stdout.write(
+      json ? `${JSON.stringify(report, null, 2)}\n` : renderSplitHorizonReport(report),
+    );
+    return report.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/** Parses `--doh name=https://resolver/path` (or just the URL), https only unless loopback. */
+function parseDohSpec(spec: string): { name: string; url: string } {
+  const eq = spec.indexOf('=');
+  const hasName = eq > 0 && !spec.slice(0, eq).includes('/') && !spec.slice(0, eq).includes(':');
+  const url = hasName ? spec.slice(eq + 1) : spec;
+  const parsed = assertProbeUrl(url);
+  return { name: hasName ? spec.slice(0, eq) : parsed.host, url };
 }
 
 /** `stellar-toml-lint audit-signature-replay --file <path.wasm> [--json]` */
@@ -4053,6 +4557,10 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'aggregate-private') return aggregatePrivateCommand(argv.slice(1));
   if (argv[0] === 'audit-wasm-memory') return auditWasmMemory(argv.slice(1));
   if (argv[0] === 'auth-tree') return authTreeCommand(argv.slice(1));
+  if (argv[0] === 'audit-config') return auditConfigCommand(argv.slice(1));
+  if (argv[0] === 'compliance-evidence') return complianceEvidenceCommand(argv.slice(1));
+  if (argv[0] === 'audit-cdn-cache') return auditCdnCacheCommand(argv.slice(1));
+  if (argv[0] === 'audit-split-dns') return auditSplitDnsCommand(argv.slice(1));
   if (argv[0] === 'audit-signature-replay' || argv[0] === '--audit-signature-replay') {
     return auditSignatureReplayCommand(argv.slice(1));
   }
@@ -4857,6 +5365,18 @@ function render(
       ]);
       return `${JSON.stringify(arrow, null, 2)}\n`;
     }
+    case 'compliance-matrix': {
+      const mapper = new ComplianceControlMapper({ rules: allRules });
+      const packet = mapper.build(
+        { file: name, diagnostics: result.diagnostics },
+        {
+          frameworks: cli.framework ?? FRAMEWORKS,
+          artifact: { name, sha256: sha256Hex(source ?? formatJson(result, name)) },
+          generatedAt: new Date().toISOString(),
+        },
+      );
+      return renderCompliancePacket(packet);
+    }
     case 'text':
       return formatText(result, {
         filename: name,
@@ -5017,12 +5537,16 @@ function parseArgs(argv: string[]): Cli | 'handled' {
         const value = requireValue(argv, ++i, arg);
         if (!isFormat(value)) {
           throw new Error(
-            `Unknown format "${value}". Expected text, json, ndjson, sarif, github, junit, html, checkstyle, markdown, syslog, or journald.`,
+            `Unknown format "${value}". Expected text, json, ndjson, sarif, github, junit, html, checkstyle, markdown, syslog, journald, or compliance-matrix.`,
           );
         }
         cli.format = value;
         break;
       }
+
+      case '--framework':
+        cli.framework = parseFrameworks(requireValue(argv, ++i, arg));
+        break;
 
       case '--strict':
         cli.strict = true;
@@ -5391,6 +5915,10 @@ function parseArgs(argv: string[]): Cli | 'handled' {
     // was typed before or after `--preset`: the preset is a baseline, and the
     // command line is the intent for this run.
     cli.rules = { ...PRESETS[cli.preset].rules, ...cli.rules };
+  }
+
+  if (cli.framework !== undefined && cli.format !== 'compliance-matrix') {
+    throw new Error('--framework only applies with --format compliance-matrix.');
   }
 
   return cli;
@@ -5764,7 +6292,8 @@ function isFormat(value: string): value is Format {
     value === 'markdown' ||
     value === 'syslog' ||
     value === 'journald' ||
-    value === 'columnar'
+    value === 'columnar' ||
+    value === 'compliance-matrix'
   );
 }
 
