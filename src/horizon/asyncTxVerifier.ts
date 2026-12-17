@@ -178,6 +178,7 @@ export class AsyncTxSubmissionVerifier {
     } catch (error) {
       throw new Error(
         `Invalid TransactionResult XDR: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
       );
     }
 

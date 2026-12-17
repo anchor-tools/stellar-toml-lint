@@ -69,6 +69,7 @@ async function readTomlFile(path: string): Promise<Record<string, unknown>> {
   } catch (error) {
     throw new Error(
       `Could not parse ${path}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
     );
   }
 }
@@ -128,6 +129,7 @@ async function runOrderbook(args: string[]): Promise<number> {
     } catch (error) {
       throw new Error(
         `Could not parse ${url}: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
       );
     }
   }

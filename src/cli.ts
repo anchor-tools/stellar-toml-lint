@@ -29,6 +29,7 @@ import {
   renderFeeVersionJson,
   renderFeeVersionMarkdown,
 } from './horizon/rpcFeeVersionTester.js';
+import { AUDIT_COMMANDS, runAuditCommand } from './horizon/auditCommands.js';
 import { assertKnownRule, loadConfig } from './config.js';
 import { loadPluginRules } from './engine/ruleLoader.js';
 import { lint, lintDomain, finalize, followTomlPointers } from './lint.js';
@@ -3922,6 +3923,9 @@ async function ciScorecardCommand(args: string[]): Promise<number> {
 }
 
 async function main(argv: string[]): Promise<number> {
+  if (argv[0] !== undefined && AUDIT_COMMANDS.has(argv[0])) {
+    return runAuditCommand(argv);
+  }
   if (argv[0] !== undefined && SUBCOMMANDS.has(argv[0])) {
     try {
       return await runSubcommand(argv[0], argv.slice(1));

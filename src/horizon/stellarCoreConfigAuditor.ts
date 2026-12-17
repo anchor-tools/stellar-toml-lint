@@ -147,6 +147,7 @@ function parseTomlDocument(
   } catch (error) {
     throw new Error(
       `Could not parse ${label}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
     );
   }
   const clean = sanitizeParsed(parsed);

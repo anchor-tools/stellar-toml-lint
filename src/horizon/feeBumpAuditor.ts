@@ -190,6 +190,7 @@ export class FeeBumpEnvelopeAuditor {
     } catch (error) {
       throw new Error(
         `Invalid transaction envelope XDR: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
       );
     }
     if (envelope.switch() !== xdr.EnvelopeType.envelopeTypeTxFeeBump()) {
@@ -263,6 +264,7 @@ export class FeeBumpEnvelopeAuditor {
     } catch (error) {
       throw new Error(
         `Invalid maxFeeXlm value: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
       );
     }
     if (outerFee > maxFeeStroops) {
