@@ -939,6 +939,9 @@ const SUBCOMMANDS = new Set([
   'export-ddl',
   'leaderboard',
   'attest',
+  'precompute-contract-id',
+  'decode-trace',
+  'audit-storage-keys',
   ...SUPPLY_CHAIN_COMMANDS,
 ]);
 
@@ -5565,6 +5568,124 @@ async function runSubcommand(command: string, argv: string[]): Promise<number> {
       return runLeaderboardSubcommand(argv);
     case 'attest':
       return runAttestSubcommand(argv);
+    case 'precompute-contract-id': {
+      const { ContractAddressPrecomputeVerifier, assetFromParts } =
+        await import('./soroban/addressPrecomputeVerifier.js');
+      const args = parseSubcommandArgs(argv, [
+        '--deployer',
+        '--salt',
+        '--network',
+        '--constructor-args-xdr',
+        '--asset',
+        '--issuer',
+      ]);
+      const verifier = new ContractAddressPrecomputeVerifier();
+      const network = args.values.get('--network') ?? 'public';
+      const assetCode = args.values.get('--asset');
+      if (assetCode !== undefined) {
+        const asset = assetFromParts(assetCode, args.values.get('--issuer'));
+        if (asset === undefined) throw new Error('Invalid --asset/--issuer pair.');
+        process.stdout.write(`${verifier.precomputeAsset(asset, network)}\n`);
+        return 0;
+      }
+      const deployer = args.values.get('--deployer');
+      const salt = args.values.get('--salt');
+      if (deployer === undefined || salt === undefined) {
+        throw new Error('Provide --deployer and --salt (or --asset).');
+      }
+      const result = verifier.precomputeAddress({
+        networkPassphrase: network,
+        deployer,
+        saltHex: salt,
+        ...(args.values.get('--constructor-args-xdr') !== undefined
+          ? { constructorArgsXdr: args.values.get('--constructor-args-xdr') as string }
+          : {}),
+      });
+      process.stdout.write(
+        JSON.stringify(
+          result,
+          (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+          2,
+        ) + '\n',
+      );
+      return 0;
+    }
+    case 'decode-trace': {
+      const { decodeTrace, renderTraceText, reportToJson } =
+        await import('./soroban/diagnosticTraceDecoder.js');
+      const args = parseSubcommandArgs(argv, ['--events', '--spec'], ['--json']);
+      const eventsFile = args.values.get('--events');
+      if (eventsFile === undefined) throw new Error('Provide --events <file.json>.');
+      const raw = JSON.parse(await readFile(eventsFile, 'utf8')) as unknown;
+      const events = Array.isArray(raw)
+        ? (raw as string[])
+        : Array.isArray((raw as { events?: unknown }).events)
+          ? (raw as { events: string[] }).events
+          : Array.isArray((raw as { diagnosticEvents?: unknown }).diagnosticEvents)
+            ? (raw as { diagnosticEvents: string[] }).diagnosticEvents
+            : undefined;
+      if (events === undefined)
+        throw new Error('Events file must contain an array of base64 DiagnosticEvent XDR.');
+      const specPath = args.values.get('--spec');
+      const specWasm = specPath === undefined ? undefined : await readFile(specPath);
+      const report = decodeTrace(events, {
+        ...(specWasm !== undefined ? { specWasm } : {}),
+      });
+      if (args.booleans.has('--json')) {
+        process.stdout.write(JSON.stringify(reportToJson(report), null, 2) + '\n');
+      } else {
+        process.stdout.write(
+          renderTraceText(report, { color: process.env.NO_COLOR === undefined }) + '\n',
+        );
+      }
+      return report.failedLeaf !== undefined || report.errors.length > 0 ? 1 : 0;
+    }
+    case 'audit-storage-keys': {
+      const { analyzeEntryKeys, analyzeWasmStorageKeys, compareWasmStorageLayouts } =
+        await import('./soroban/storageNamespaceAnalyzer.js');
+      const args = parseSubcommandArgs(argv, ['--wasm', '--compare', '--keys'], ['--json']);
+      const wasmPath = args.values.get('--wasm');
+      const keysPath = args.values.get('--keys');
+      if (wasmPath === undefined && keysPath === undefined) {
+        throw new Error('Provide --wasm <file.wasm> or --keys <keys.json>.');
+      }
+      const output: Record<string, unknown> = {};
+      let hasFindings = false;
+      if (wasmPath !== undefined) {
+        const analysis = analyzeWasmStorageKeys(await readFile(wasmPath));
+        output.analysis = analysis;
+        hasFindings ||= !analysis.clean;
+        const comparePath = args.values.get('--compare');
+        if (comparePath !== undefined) {
+          const diff = compareWasmStorageLayouts(
+            await readFile(wasmPath),
+            await readFile(comparePath),
+          );
+          output.compare = diff;
+          hasFindings ||= !diff.compatible;
+        }
+      }
+      if (keysPath !== undefined) {
+        const raw = JSON.parse(await readFile(keysPath, 'utf8')) as unknown;
+        if (!Array.isArray(raw))
+          throw new Error('--keys file must contain a JSON array of entries.');
+        const { analysis } = analyzeEntryKeys(raw as Parameters<typeof analyzeEntryKeys>[0]);
+        output.keys = analysis;
+        hasFindings ||= !analysis.clean;
+      }
+      if (args.booleans.has('--json')) {
+        process.stdout.write(
+          JSON.stringify(
+            output,
+            (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+            2,
+          ) + '\n',
+        );
+      } else {
+        process.stdout.write(JSON.stringify(output, null, 2) + '\n');
+      }
+      return hasFindings ? 1 : 0;
+    }
     default:
       if (SUPPLY_CHAIN_COMMANDS.has(command)) return runSupplyChainCommand(command, argv);
       throw new Error(`Unknown command "${command}".`);
