@@ -54,6 +54,18 @@ import {
 import { formatCiScorecard, formatEnvironmentScorecard } from './gitops/ciScorecard.js';
 import { VaultSecretEngineVerifier } from './gitops/vaultVerifier.js';
 import { checkCorsPreflight } from './network/cors-preflight.js';
+import { HarReplayEngine } from './network/harReplay.js';
+import { TomlInitWizard, isWizardProfile, WIZARD_PROFILES } from './init/wizard.js';
+import {
+  ObservabilityDashboardGenerator,
+  isDashboardTarget,
+  DASHBOARD_TARGETS,
+} from './generators/observabilityDashboards.js';
+import {
+  TypedConfigSchemaExporter,
+  isSchemaFormat,
+  SCHEMA_FORMATS,
+} from './generators/typedConfigSchema.js';
 import {
   formatCheckstyle,
   formatGithub,
@@ -386,6 +398,8 @@ interface Cli {
   graphColorByProtocol?: boolean;
   policy?: string;
   mockFixtures?: string;
+  recordHar?: string;
+  replayHar?: string;
   lsp?: boolean;
   sortKeys?: boolean;
   dryRun?: boolean;
@@ -4048,6 +4062,9 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'audit-dockerfile') return auditContainer(argv.slice(1));
   if (argv[0] === 'format') return formatCommand(argv.slice(1));
   if (argv[0] === 'diff') return diffCommand(argv.slice(1));
+  if (argv[0] === 'init') return initCommand(argv.slice(1));
+  if (argv[0] === 'generate-dashboards') return generateDashboardsCommand(argv.slice(1));
+  if (argv[0] === 'export-schema') return exportSchemaCommand(argv.slice(1));
   let cli: Cli;
   try {
     const parsed = parseArgs(argv);
@@ -4126,16 +4143,26 @@ async function main(argv: string[]): Promise<number> {
     let strict = cli.strict;
     let maxWarnings = cli.maxWarnings;
 
+    let harRecorder: HarReplayEngine | undefined;
     try {
-      // Fixture mode replaces the transport for every network-bound check, so a
-      // hermetic run can never reach the internet by accident.
+      // Fixture / HAR replay mode replaces the transport for every network-bound
+      // check, so a hermetic run can never reach the internet by accident.
       const assetCache = process.env[ASSET_CACHE_ENV];
-      const fetchImpl =
-        cli.mockFixtures !== undefined
-          ? createFixtureFetch(cli.mockFixtures)
-          : assetCache
-            ? createAssetCacheFetch(fetch, resolve(assetCache))
-            : fetch;
+      let fetchImpl: typeof fetch;
+      if (cli.replayHar !== undefined) {
+        const engine = await HarReplayEngine.fromFile(cli.replayHar);
+        fetchImpl = engine.createReplayFetch();
+      } else if (cli.mockFixtures !== undefined) {
+        fetchImpl = createFixtureFetch(cli.mockFixtures);
+      } else if (assetCache) {
+        fetchImpl = createAssetCacheFetch(fetch, resolve(assetCache));
+      } else {
+        fetchImpl = fetch;
+      }
+      if (cli.recordHar !== undefined) {
+        harRecorder = new HarReplayEngine();
+        fetchImpl = harRecorder.createRecordingFetch(fetchImpl);
+      }
 
       if (cli.auditIac !== undefined) {
         const { issues } = new IacDeploymentValidator().audit(cli.auditIac);
@@ -4462,6 +4489,10 @@ async function main(argv: string[]): Promise<number> {
     } catch (error) {
       process.stderr.write(`${message(error)}\n`);
       return 2;
+    } finally {
+      if (harRecorder && cli.recordHar !== undefined) {
+        await harRecorder.saveToFile(cli.recordHar);
+      }
     }
 
     const firstResult = results[0]?.result;
@@ -5194,6 +5225,14 @@ function parseArgs(argv: string[]): Cli | 'handled' {
 
       case '--mock-fixtures':
         cli.mockFixtures = requireValue(argv, ++i, arg);
+        break;
+
+      case '--record-har':
+        cli.recordHar = requireValue(argv, ++i, arg);
+        break;
+
+      case '--replay-har':
+        cli.replayHar = requireValue(argv, ++i, arg);
         break;
 
       case '--run-sandboxed-plugin':
@@ -6036,4 +6075,159 @@ async function watchFiles(
   return new Promise<number>(() => {
     process.on('SIGINT', () => process.exit(0));
   });
+}
+
+async function initCommand(args: string[]): Promise<number> {
+  let profile: string | undefined;
+  let nonInteractive = false;
+  let answersFile: string | undefined;
+  let outputPath = 'stellar.toml';
+  let force = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--help' || arg === '-h') {
+      process.stdout.write(
+        'Usage: stellar-toml-lint init [--profile <anchor-sep24|anchor-sep31|validator|soroban-issuer>] [--non-interactive] [--answers <file.json>] [--out <path>] [--force]\n',
+      );
+      return 0;
+    }
+    if (arg === '--profile') {
+      profile = requireValue(args, ++i, arg);
+    } else if (arg === '--non-interactive') {
+      nonInteractive = true;
+    } else if (arg === '--answers') {
+      answersFile = requireValue(args, ++i, arg);
+    } else if (arg === '--out' || arg === '-o') {
+      outputPath = requireValue(args, ++i, arg);
+    } else if (arg === '--force') {
+      force = true;
+    } else {
+      process.stderr.write(`Unknown option for init: ${arg}\n`);
+      return 2;
+    }
+  }
+
+  if (profile !== undefined && !isWizardProfile(profile)) {
+    process.stderr.write(
+      `Invalid profile "${profile}". Expected one of: ${WIZARD_PROFILES.join(', ')}.\n`,
+    );
+    return 2;
+  }
+
+  try {
+    const wizard = new TomlInitWizard();
+    const res = await wizard.run({
+      ...(profile !== undefined ? { profile } : {}),
+      nonInteractive,
+      ...(answersFile !== undefined ? { answersFile } : {}),
+      outputPath,
+      force,
+    });
+    process.stdout.write(`Generated ${res.profile} stellar.toml at ${res.outputPath}\n`);
+    return 0;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+async function generateDashboardsCommand(args: string[]): Promise<number> {
+  let tomlPath: string | undefined;
+  let target: string | undefined;
+  let outPath: string | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--help' || arg === '-h') {
+      process.stdout.write(
+        'Usage: stellar-toml-lint generate-dashboards <stellar.toml> --target <grafana|datadog|otel-collector> [--out <path>]\n',
+      );
+      return 0;
+    }
+    if (arg === '--target') {
+      target = requireValue(args, ++i, arg);
+    } else if (arg === '--out' || arg === '-o') {
+      outPath = requireValue(args, ++i, arg);
+    } else if (!arg.startsWith('-') && tomlPath === undefined) {
+      tomlPath = arg;
+    } else {
+      process.stderr.write(`Unknown option for generate-dashboards: ${arg}\n`);
+      return 2;
+    }
+  }
+
+  if (!tomlPath) {
+    process.stderr.write('Missing required <stellar.toml> path for generate-dashboards.\n');
+    return 2;
+  }
+  if (!target || !isDashboardTarget(target)) {
+    process.stderr.write(
+      `Invalid or missing --target. Expected one of: ${DASHBOARD_TARGETS.join(', ')}.\n`,
+    );
+    return 2;
+  }
+
+  try {
+    const raw = await readFile(tomlPath, 'utf8');
+    const generator = new ObservabilityDashboardGenerator();
+    const rendered = generator.generate(raw, target);
+    if (outPath) {
+      await mkdir(dirname(outPath), { recursive: true });
+      await writeFile(outPath, rendered, 'utf8');
+      process.stdout.write(`Wrote ${target} dashboard artifact to ${outPath}\n`);
+    } else {
+      process.stdout.write(rendered);
+    }
+    return 0;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+async function exportSchemaCommand(args: string[]): Promise<number> {
+  let format: string | undefined;
+  let outPath: string | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--help' || arg === '-h') {
+      process.stdout.write(
+        'Usage: stellar-toml-lint export-schema --format <cue|dhall> [--out <path>]\n',
+      );
+      return 0;
+    }
+    if (arg === '--format') {
+      format = requireValue(args, ++i, arg);
+    } else if (arg === '--out' || arg === '-o') {
+      outPath = requireValue(args, ++i, arg);
+    } else {
+      process.stderr.write(`Unknown option for export-schema: ${arg}\n`);
+      return 2;
+    }
+  }
+
+  if (!format || !isSchemaFormat(format)) {
+    process.stderr.write(
+      `Invalid or missing --format. Expected one of: ${SCHEMA_FORMATS.join(', ')}.\n`,
+    );
+    return 2;
+  }
+
+  try {
+    const exporter = new TypedConfigSchemaExporter();
+    if (outPath) {
+      const files = await exporter.writeToDisk(format, outPath);
+      process.stdout.write(`Exported ${format} schema to ${files.join(', ')}\n`);
+    } else if (format === 'cue') {
+      process.stdout.write(exporter.exportCue());
+    } else {
+      process.stdout.write(`${JSON.stringify(exporter.exportDhall(), null, 2)}\n`);
+    }
+    return 0;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
 }

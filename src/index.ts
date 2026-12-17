@@ -1825,3 +1825,76 @@ export type {
   TokenReport,
   TrustGrant,
 } from './supply-chain/oidcWorkloadValidator.js';
+export {
+  HarReplayEngine,
+  HarCacheMissError,
+  normalizeHarUrl,
+  parseHarArchive,
+  redactHeaders,
+  REDACTED_VALUE,
+  SENSITIVE_HEADERS,
+} from './network/harReplay.js';
+export type {
+  HarArchive,
+  HarContent,
+  HarCookie,
+  HarEntry,
+  HarLog,
+  HarNameValue,
+  HarPostData,
+  HarReplayOptions,
+  HarRequest,
+  HarResponse,
+  HarTimings,
+} from './network/harReplay.js';
+export {
+  TomlInitWizard,
+  WIZARD_PROFILES,
+  isWizardProfile,
+  renderTomlBlueprint,
+  validateContractId,
+  validateEmail,
+  validateHostPort,
+  validateHttpsUrl,
+  validateNonEmpty,
+  validatePublicKey,
+} from './init/wizard.js';
+export type {
+  WizardAnswers,
+  WizardProfile,
+  WizardResult,
+  WizardRunOptions,
+} from './init/wizard.js';
+export {
+  ObservabilityDashboardGenerator,
+  DASHBOARD_TARGETS,
+  OBSERVABILITY_METRICS,
+  PROMETHEUS_METRIC_NAME_RE,
+  inspectManifest,
+  isDashboardTarget,
+  validateDatadogBundle,
+  validateGrafanaDashboard,
+} from './generators/observabilityDashboards.js';
+export type {
+  DashboardTarget,
+  DashboardValidationResult,
+  DatadogBundle,
+  DatadogMonitor,
+  DatadogWidget,
+  DiscoveredCurrency,
+  DiscoveredService,
+  DiscoveredValidator,
+  GrafanaDashboard,
+  GrafanaGridPos,
+  GrafanaPanel,
+  GrafanaTarget,
+  ManifestInventory,
+  ValidationIssue,
+} from './generators/observabilityDashboards.js';
+export {
+  TypedConfigSchemaExporter,
+  SCHEMA_FORMATS,
+  escapeCueRegex,
+  isSchemaFormat,
+} from './generators/typedConfigSchema.js';
+export type { DhallPackage, SchemaFormat } from './generators/typedConfigSchema.js';
