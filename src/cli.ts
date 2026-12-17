@@ -27,6 +27,7 @@ import { runDashboard, supportsDashboard } from './ui/dashboard.js';
 import { runClockSkewCli } from './resilience/clockSkewAuditor.js';
 import { runIdempotencyCli } from './resilience/idempotencyKeyVerifier.js';
 import { runGenerateSbomCli } from './supply-chain/sbomGenerator.js';
+import { runSriCli } from './supply-chain/sriVerifier.js';
 import type { LintResult, RuleOverrides, Severity } from './types.js';
 
 const VERSION = '0.1.0';
@@ -68,6 +69,8 @@ USAGE
                                          Verify POST Idempotency-Key behavior
   stellar-toml-lint generate-sbom --format cyclonedx|spdx [--out <file.json>]
                                          Emit a CycloneDX 1.5 or SPDX 2.3 SBOM
+  stellar-toml-lint audit-sri --url <interactive_url>
+                                         Verify Subresource Integrity on SEP-24 assets
   cat stellar.toml | stellar-toml-lint - Lint stdin
 
 OPTIONS
@@ -113,6 +116,7 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'audit-clock-skew') return runClockSkewCli(argv.slice(1));
   if (argv[0] === 'audit-idempotency') return runIdempotencyCli(argv.slice(1));
   if (argv[0] === 'generate-sbom') return runGenerateSbomCli(argv.slice(1));
+  if (argv[0] === 'audit-sri') return runSriCli(argv.slice(1));
   let cli: Cli;
   try {
     const parsed = parseArgs(argv);
