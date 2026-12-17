@@ -942,6 +942,9 @@ const SUBCOMMANDS = new Set([
   'precompute-contract-id',
   'decode-trace',
   'audit-storage-keys',
+  'audit-timelock',
+  'audit-vault-inflation',
+  'audit-paymaster',
   ...SUPPLY_CHAIN_COMMANDS,
 ]);
 
@@ -5685,6 +5688,95 @@ async function runSubcommand(command: string, argv: string[]): Promise<number> {
         process.stdout.write(JSON.stringify(output, null, 2) + '\n');
       }
       return hasFindings ? 1 : 0;
+    }
+    case 'audit-timelock': {
+      const { auditTimelock } = await import('./soroban/timelockVerifier.js');
+      const args = parseSubcommandArgs(argv, ['--config', '--now'], ['--json']);
+      const configPath = args.values.get('--config');
+      if (configPath === undefined) throw new Error('Provide --config <timelock.json>.');
+      const config = JSON.parse(await readFile(configPath, 'utf8')) as Parameters<
+        typeof auditTimelock
+      >[0];
+      const now = args.values.get('--now');
+      const result = auditTimelock(config, now === undefined ? {} : { now: Number(now) });
+      const json = JSON.stringify(
+        result,
+        (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+        2,
+      );
+      if (args.booleans.has('--json')) process.stdout.write(json + '\n');
+      else {
+        process.stdout.write(
+          `Timelock audit: ${result.compliant ? 'compliant' : 'issues found'}\n`,
+        );
+        for (const diagnostic of result.diagnostics) {
+          process.stdout.write(`- [${diagnostic.severity}] ${diagnostic.message}\n`);
+        }
+        for (const timeline of result.timelines) {
+          process.stdout.write(
+            `- proposal ${timeline.id ?? timeline.hash.slice(0, 12)}: ${timeline.status}, executable in ${timeline.secondsUntilExecutable}s, expires in ${timeline.secondsUntilExpiry}s\n`,
+          );
+        }
+      }
+      return result.compliant ? 0 : 1;
+    }
+    case 'audit-vault-inflation': {
+      const { auditVaultInflation } = await import('./soroban/vaultInflationAuditor.js');
+      const args = parseSubcommandArgs(argv, ['--config'], ['--json']);
+      const configPath = args.values.get('--config');
+      if (configPath === undefined) throw new Error('Provide --config <vault-sim.json>.');
+      const config = JSON.parse(await readFile(configPath, 'utf8')) as Parameters<
+        typeof auditVaultInflation
+      >[0];
+      const result = auditVaultInflation(config);
+      const json = JSON.stringify(
+        result,
+        (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+        2,
+      );
+      if (args.booleans.has('--json')) process.stdout.write(json + '\n');
+      else {
+        process.stdout.write(
+          `Vault classification: ${result.classification} (safe: ${result.safe})\n`,
+        );
+        for (const diagnostic of result.diagnostics) {
+          process.stdout.write(`- [${diagnostic.severity}] ${diagnostic.message}\n`);
+        }
+        for (const step of result.remediation) process.stdout.write(`  remedy: ${step}\n`);
+      }
+      return result.safe ? 0 : 1;
+    }
+    case 'audit-paymaster': {
+      const { auditPaymaster } = await import('./soroban/paymasterVerifier.js');
+      const args = parseSubcommandArgs(argv, ['--policy', '--xdr', '--current-ledger'], ['--json']);
+      const policyPath = args.values.get('--policy');
+      if (policyPath === undefined) throw new Error('Provide --policy <policy.json>.');
+      const policy = JSON.parse(await readFile(policyPath, 'utf8')) as Parameters<
+        typeof auditPaymaster
+      >[0];
+      const xdrPath = args.values.get('--xdr');
+      const envelopeXdr = xdrPath === undefined ? undefined : await readFile(xdrPath, 'utf8');
+      const result = auditPaymaster(
+        policy,
+        envelopeXdr?.trim(),
+        Number(args.values.get('--current-ledger') ?? 0),
+      );
+      const json = JSON.stringify(
+        result,
+        (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+        2,
+      );
+      if (args.booleans.has('--json')) process.stdout.write(json + '\n');
+      else {
+        process.stdout.write(`Paymaster rating: ${result.rating} (safe: ${result.safe})\n`);
+        for (const invocation of result.invocations) {
+          process.stdout.write(`- invoke ${invocation.contractId}.${invocation.functionName}\n`);
+        }
+        for (const diagnostic of result.diagnostics) {
+          process.stdout.write(`- [${diagnostic.severity}] ${diagnostic.message}\n`);
+        }
+      }
+      return result.safe ? 0 : 1;
     }
     default:
       if (SUPPLY_CHAIN_COMMANDS.has(command)) return runSupplyChainCommand(command, argv);
