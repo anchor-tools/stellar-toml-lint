@@ -5277,7 +5277,7 @@ async function runSubcommand(command: string, argv: string[]): Promise<number> {
         start === undefined ? undefined : Number(start),
         Number(args.values.get('--max-pages') ?? 100),
       );
-      console.log(JSON.stringify(result, null, 2));
+      process.stdout.write(JSON.stringify(result, null, 2) + '\n');
       return 0;
     }
     case 'sandbox':
