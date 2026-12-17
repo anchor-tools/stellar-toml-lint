@@ -24,6 +24,12 @@ import {
 } from './horizon/friendbotSandbox.js';
 import { LedgerHashChainVerifier } from './horizon/ledgerHashChainVerifier.js';
 import { BunCompatibilityVerifier, renderBunReport } from './runtime/bunVerifier.js';
+import { TomlTimelineForensics, type TimelineFormat } from './analytics/timelineForensics.js';
+import {
+  DifferentialPrivacyAggregator,
+  formatPrivateReportText,
+  type AnchorTelemetryRecord,
+} from './analytics/differentialPrivacy.js';
 import {
   RpcFeeVersionMatrixTester,
   renderFeeVersionJson,
@@ -450,6 +456,15 @@ USAGE
   stellar-toml-lint audit-bun-compat [--root <dir>] [--json] [--strict]
                                          Audit package exports and Node built-in usage
                                          against Bun's runtime compatibility matrix
+  stellar-toml-lint forensics --file <stellar.toml> [--dir <snapshots-dir>]
+                              [--since <date>] [--format table|markdown|json]
+                                         Reconstruct Git or archival timeline forensics
+                                         for a stellar.toml file
+  stellar-toml-lint aggregate-private --input <batch.json> --epsilon <number>
+                                      [--delta <number>] [--seed <number>]
+                                      [--format json|text]
+                                         Compute differentially private ecosystem
+                                         telemetry aggregates with budget accounting
   stellar-toml-lint verify-por-feed --domain <domain>
                                          Check Chainlink Proof of Reserve feeds
   stellar-toml-lint verify-solana-bridge --domain <domain>
@@ -4013,6 +4028,8 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'trace-scp') return traceScpCommand(argv.slice(1));
   if (argv[0] === 'audit-wasm-simd') return auditWasmSimd(argv.slice(1));
   if (argv[0] === 'audit-bun-compat') return auditBunCompatCommand(argv.slice(1));
+  if (argv[0] === 'forensics') return forensicsCommand(argv.slice(1));
+  if (argv[0] === 'aggregate-private') return aggregatePrivateCommand(argv.slice(1));
   if (argv[0] === 'audit-wasm-memory') return auditWasmMemory(argv.slice(1));
   if (argv[0] === 'auth-tree') return authTreeCommand(argv.slice(1));
   if (argv[0] === 'audit-signature-replay' || argv[0] === '--audit-signature-replay') {
@@ -6036,4 +6053,115 @@ async function watchFiles(
   return new Promise<number>(() => {
     process.on('SIGINT', () => process.exit(0));
   });
+}
+
+async function forensicsCommand(args: string[]): Promise<number> {
+  let filePath: string | undefined;
+  let dirPath: string | undefined;
+  let since: string | undefined;
+  let format: TimelineFormat = 'table';
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--file' && i + 1 < args.length) {
+      filePath = args[++i];
+    } else if (arg === '--dir' && i + 1 < args.length) {
+      dirPath = args[++i];
+    } else if (arg === '--since' && i + 1 < args.length) {
+      since = args[++i];
+    } else if (arg === '--format' && i + 1 < args.length) {
+      const next = args[++i];
+      if (next !== 'table' && next !== 'markdown' && next !== 'json') {
+        process.stderr.write(`Unsupported format "${next}". Expected table, markdown, or json.\n`);
+        return 2;
+      }
+      format = next;
+    } else if (arg === '--json') {
+      format = 'json';
+    } else {
+      process.stderr.write(
+        `Unknown option ${arg} for forensics\nUsage: stellar-toml-lint forensics --file <stellar.toml> [--dir <snapshots-dir>] [--since <date>] [--format table|markdown|json]\n`,
+      );
+      return 2;
+    }
+  }
+
+  if (!filePath && !dirPath) {
+    process.stderr.write('Missing --file <stellar.toml> or --dir <snapshots-dir> for forensics.\n');
+    return 2;
+  }
+
+  try {
+    const forensics = new TomlTimelineForensics();
+    const report = dirPath
+      ? forensics.analyzeArchiveDirectory(dirPath)
+      : forensics.analyzeGitHistory(filePath!, { since });
+    process.stdout.write(forensics.formatReport(report, format));
+    return report.silentSwapCount > 0 ? 1 : 0;
+  } catch (err) {
+    process.stderr.write(`Forensics error: ${message(err)}\n`);
+    return 2;
+  }
+}
+
+async function aggregatePrivateCommand(args: string[]): Promise<number> {
+  let inputPath: string | undefined;
+  let epsilon = 1.0;
+  let delta = 1e-5;
+  let seed: number | undefined;
+  let format: 'json' | 'text' = 'json';
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--input' && i + 1 < args.length) {
+      inputPath = args[++i];
+    } else if (arg === '--epsilon' && i + 1 < args.length) {
+      epsilon = Number(args[++i]);
+    } else if (arg === '--delta' && i + 1 < args.length) {
+      delta = Number(args[++i]);
+    } else if (arg === '--seed' && i + 1 < args.length) {
+      seed = Number(args[++i]);
+    } else if (arg === '--format' && i + 1 < args.length) {
+      const next = args[++i];
+      if (next !== 'json' && next !== 'text') {
+        process.stderr.write(`Unsupported format "${next}". Expected json or text.\n`);
+        return 2;
+      }
+      format = next;
+    } else {
+      process.stderr.write(
+        `Unknown option ${arg} for aggregate-private\nUsage: stellar-toml-lint aggregate-private --input <batch.json> --epsilon <number> [--delta <number>] [--seed <number>] [--format json|text]\n`,
+      );
+      return 2;
+    }
+  }
+
+  if (!inputPath) {
+    process.stderr.write('Missing --input <batch.json> for aggregate-private.\n');
+    return 2;
+  }
+
+  try {
+    const raw = await readFile(resolve(inputPath), 'utf8');
+    const parsed: unknown = JSON.parse(raw);
+    const records: AnchorTelemetryRecord[] = Array.isArray(parsed)
+      ? (parsed as AnchorTelemetryRecord[])
+      : typeof parsed === 'object' &&
+          parsed !== null &&
+          Array.isArray((parsed as { records?: unknown }).records)
+        ? (parsed as { records: AnchorTelemetryRecord[] }).records
+        : [];
+
+    const aggregator = new DifferentialPrivacyAggregator({ epsilon, delta, seed });
+    const report = aggregator.aggregateBatch(records);
+    if (format === 'text') {
+      process.stdout.write(formatPrivateReportText(report));
+    } else {
+      process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    }
+    return 0;
+  } catch (err) {
+    process.stderr.write(`Aggregate-private error: ${message(err)}\n`);
+    return 2;
+  }
 }
