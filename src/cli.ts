@@ -265,6 +265,10 @@ import { generateDiagram, type GraphFormat } from './generators/diagram.js';
 import { deliverWebhooks, isSupportedWebhookUrl } from './reporters/webhook.js';
 import { runHealthCheck, formatHealthCheckTable } from './health-check.js';
 import { runDashboard, supportsDashboard } from './ui/dashboard.js';
+import { runClockSkewCli } from './resilience/clockSkewAuditor.js';
+import { runIdempotencyCli } from './resilience/idempotencyKeyVerifier.js';
+import { runGenerateSbomCli } from './supply-chain/sbomGenerator.js';
+import { runSriCli } from './supply-chain/sriVerifier.js';
 import { loadPolicy, validatePolicy, evaluatePolicy } from './policy/engine.js';
 import { createFixtureFetch } from './mock-fixtures.js';
 import { runLspServer } from './lsp/server.js';
@@ -440,6 +444,14 @@ USAGE
                                          passes the pattern through instead of
                                          expanding it (or failing to)
   stellar-toml-lint --domain <domain>    Fetch and lint https://<domain>/.well-known/stellar.toml
+  stellar-toml-lint audit-clock-skew --domain <domain>
+                                         Audit server clock drift and SEP-10 windows
+  stellar-toml-lint audit-idempotency --url <url> [--sandbox]
+                                         Verify POST Idempotency-Key behavior
+  stellar-toml-lint generate-sbom --format cyclonedx|spdx [--out <file.json>]
+                                         Emit a CycloneDX 1.5 or SPDX 2.3 SBOM
+  stellar-toml-lint audit-sri --url <interactive_url>
+                                         Verify Subresource Integrity on SEP-24 assets
   cat stellar.toml | stellar-toml-lint - Lint stdin
   stellar-toml-lint --sort-keys [file...]
                                          Reorder table keys into canonical order
@@ -3979,6 +3991,10 @@ async function ciScorecardCommand(args: string[]): Promise<number> {
 }
 
 async function main(argv: string[]): Promise<number> {
+  if (argv[0] === 'audit-clock-skew') return runClockSkewCli(argv.slice(1));
+  if (argv[0] === 'audit-idempotency') return runIdempotencyCli(argv.slice(1));
+  if (argv[0] === 'generate-sbom') return runGenerateSbomCli(argv.slice(1));
+  if (argv[0] === 'audit-sri') return runSriCli(argv.slice(1));
   if (argv[0] !== undefined && AUDIT_COMMANDS.has(argv[0])) {
     return runAuditCommand(argv);
   }
