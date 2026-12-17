@@ -58,12 +58,14 @@ import {
   formatCheckstyle,
   formatGithub,
   formatHtml,
+  formatJournald,
   formatJson,
   formatJunit,
   formatMarkdown,
   formatNdjson,
   formatSarif,
   formatSummary,
+  formatSyslog,
   formatText,
 } from './reporters.js';
 import { expandGlob, hasMagic } from './glob.js';
@@ -293,7 +295,17 @@ const VERSION = '0.1.0';
 const DEFAULT_PATH = 'stellar.toml';
 
 type Format =
-  'text' | 'json' | 'ndjson' | 'sarif' | 'github' | 'junit' | 'html' | 'checkstyle' | 'markdown';
+  | 'text'
+  | 'json'
+  | 'ndjson'
+  | 'sarif'
+  | 'github'
+  | 'junit'
+  | 'html'
+  | 'checkstyle'
+  | 'markdown'
+  | 'syslog'
+  | 'journald';
 
 interface Cli {
   noSuggestions?: boolean;
@@ -533,7 +545,8 @@ OPTIONS
   -d, --domain <domain>   Domain serving the file. Enables CORS, content-type and
                           ORG_URL same-domain checks. Fetches unless files are given.
   -f, --format <fmt>      text (default), json, ndjson, sarif, github, junit, html,
-                          checkstyle, or markdown (for GitHub step summaries)
+                          checkstyle, markdown (for GitHub step summaries),
+                          syslog (RFC 5424), or journald (JSON lines for systemd)
       --strict            Treat warnings as errors
       --max-warnings <n>  Fail if warnings exceed n
       --off <rule>        Disable a rule (repeatable)
@@ -4777,6 +4790,10 @@ function render(
       return formatCheckstyle(result, name, VERSION);
     case 'markdown':
       return formatMarkdown(result, name);
+    case 'syslog':
+      return formatSyslog(result, name, { domain: cli.domain });
+    case 'journald':
+      return formatJournald(result, name, { domain: cli.domain });
     case 'text':
       return formatText(result, {
         filename: name,
@@ -4937,7 +4954,7 @@ function parseArgs(argv: string[]): Cli | 'handled' {
         const value = requireValue(argv, ++i, arg);
         if (!isFormat(value)) {
           throw new Error(
-            `Unknown format "${value}". Expected text, json, ndjson, sarif, github, junit, html, checkstyle, or markdown.`,
+            `Unknown format "${value}". Expected text, json, ndjson, sarif, github, junit, html, checkstyle, markdown, syslog, or journald.`,
           );
         }
         cli.format = value;
@@ -5673,7 +5690,9 @@ function isFormat(value: string): value is Format {
     value === 'junit' ||
     value === 'html' ||
     value === 'checkstyle' ||
-    value === 'markdown'
+    value === 'markdown' ||
+    value === 'syslog' ||
+    value === 'journald'
   );
 }
 
