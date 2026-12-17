@@ -28,3 +28,49 @@ export type {
   TlsSession,
 } from './types.js';
 export { SPEC_URL } from './spec.js';
+export { FeeBumpEnvelopeAuditor, auditFeeBumpEnvelope } from './horizon/feeBumpAuditor.js';
+export type {
+  FeeBumpAuditOptions,
+  FeeBumpAuditResult,
+  FeeBumpDecodedEnvelope,
+  FeeBumpFinding,
+  SignatureSummary,
+} from './horizon/feeBumpAuditor.js';
+export {
+  OrderbookLiquidityAnalyzer,
+  analyzeOrderbookSnapshot,
+  auditOrderbook,
+} from './horizon/orderbookAnalyzer.js';
+export type {
+  AssetLiquidityReport,
+  LiquidityHealth,
+  OrderbookAnalyzerOptions,
+  OrderbookAuditReport,
+  OrderbookFinding,
+  OrderbookLevel,
+  OrderbookQuoteAsset,
+  OrderbookSnapshot,
+} from './horizon/orderbookAnalyzer.js';
+export { AsyncTxSubmissionVerifier, MockHorizonAsyncSimulator } from './horizon/asyncTxVerifier.js';
+export type {
+  AsyncSubmissionResponse,
+  AsyncSubmissionStatus,
+  DecodedOperationResult,
+  DecodedTransactionResult,
+  HorizonAsyncSupport,
+  PollOptions,
+  PollOutcome,
+  PollState,
+  SubmissionDecision,
+} from './horizon/asyncTxVerifier.js';
+export {
+  StellarCoreConfigAuditor,
+  auditStellarCoreConfig,
+  redactCoreConfigSecrets,
+} from './horizon/stellarCoreConfigAuditor.js';
+export type {
+  CoreConfigAuditOptions,
+  CoreConfigAuditReport,
+  CoreConfigFinding,
+  CoreConfigParityReport,
+} from './horizon/stellarCoreConfigAuditor.js';

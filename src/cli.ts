@@ -26,6 +26,7 @@ import {
 import { generateOpenApiSpec } from './generators/openapi.js';
 import { deliverWebhooks, isSupportedWebhookUrl } from './reporters/webhook.js';
 import { runDashboard, supportsDashboard } from './ui/dashboard.js';
+import { AUDIT_COMMANDS, runAuditCommand } from './horizon/auditCommands.js';
 import type { Diagnostic, LintResult, RuleOverrides, Severity } from './types.js';
 
 const VERSION = '0.1.0';
@@ -64,6 +65,16 @@ USAGE
   stellar-toml-lint [file...]            Lint local files (default: ./stellar.toml)
   stellar-toml-lint --domain <domain>    Fetch and lint https://<domain>/.well-known/stellar.toml
   cat stellar.toml | stellar-toml-lint - Lint stdin
+
+AUDIT COMMANDS
+  audit-feebump --xdr <envelope_xdr> [--max-fee-xlm <n>]
+                          Verify a CAP-15 fee-bump envelope, signatures and fee cap
+  audit-orderbook --domain <domain> [--quote XLM]
+                          Analyze SDEX depth, spread and liquidity for declared assets
+  audit-horizon-async --horizon-url <url> [--result-xdr <b64>]
+                          Check /transactions_async support and decode result XDR
+  audit-core-cfg --core-cfg <stellar-core.cfg> --toml <stellar.toml>
+                          Cross-check stellar-core.cfg against stellar.toml
 
 OPTIONS
   -d, --domain <domain>   Domain serving the file. Enables CORS, content-type and
@@ -108,6 +119,9 @@ EXAMPLES
 `;
 
 async function main(argv: string[]): Promise<number> {
+  if (argv[0] !== undefined && AUDIT_COMMANDS.has(argv[0])) {
+    return runAuditCommand(argv);
+  }
   let cli: Cli;
   try {
     const parsed = parseArgs(argv);
