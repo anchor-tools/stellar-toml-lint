@@ -62,8 +62,18 @@ import {
   formatNdjson,
   formatSarif,
   formatSummary,
+  formatTableJson,
   formatText,
+  formatUnixErrorformat,
 } from './reporters.js';
+import { applyFixes } from './fix.js';
+import { RuleExplainer } from './cli/ruleExplainer.js';
+import {
+  INTERACTIVE_TTY_GUIDANCE,
+  InteractiveFixReviewer,
+  assertInteractiveTTY,
+} from './cli/interactiveFixReviewer.js';
+import { RULE_CATEGORIES } from './cli/modernCompletions.js';
 import { expandGlob, hasMagic } from './glob.js';
 import { checkDisplayDecimals, rpcUrlFor } from './rules/display-decimals-audit.js';
 import { checkHorizon } from './rules/horizon-check.js';
@@ -286,13 +296,29 @@ const VERSION = '0.1.0';
 const DEFAULT_PATH = 'stellar.toml';
 
 type Format =
-  'text' | 'json' | 'ndjson' | 'sarif' | 'github' | 'junit' | 'html' | 'checkstyle' | 'markdown';
+  | 'text'
+  | 'json'
+  | 'ndjson'
+  | 'sarif'
+  | 'github'
+  | 'junit'
+  | 'html'
+  | 'checkstyle'
+  | 'markdown'
+  | 'unix'
+  | 'table-json';
 
 interface Cli {
   noSuggestions?: boolean;
   paths: string[];
   domain?: string;
   format: Format;
+  listRules?: boolean;
+  category?: string;
+  fixableOnly?: boolean;
+  explain?: string;
+  fix?: boolean;
+  fixInteractive?: boolean;
   healthCheck?: boolean;
   strict: boolean;
   watch?: boolean;
@@ -513,7 +539,8 @@ OPTIONS
   -d, --domain <domain>   Domain serving the file. Enables CORS, content-type and
                           ORG_URL same-domain checks. Fetches unless files are given.
   -f, --format <fmt>      text (default), json, ndjson, sarif, github, junit, html,
-                          checkstyle, or markdown (for GitHub step summaries)
+                          checkstyle, markdown, unix (Vim/Emacs errorformat), or
+                          table-json (compact flat records for shell pipelines)
       --strict            Treat warnings as errors
       --max-warnings <n>  Fail if warnings exceed n
       --off <rule>        Disable a rule (repeatable)
@@ -735,7 +762,14 @@ OPTIONS
                           to stdout, for editor autocompletion via schema
                           associations
       --color / --no-color
-      --list-rules        Print every rule and exit
+      --list-rules [--category <cat>] [--fixable-only]
+                          Print every rule (or a filtered subset) and exit
+      --explain <rule-id> Explain one rule with severity, spec link, and
+                          invalid/valid examples; --format json|markdown
+                          renders machine-readable documentation
+      --fix               Apply every mechanically safe autofix in place
+      --fix-interactive   Review each autofix hunk before writing changes
+                          (requires an interactive terminal)
 
 test-kms-signer OPTIONS
   --key-id <id>       AWS KMS ARN, GCP Cloud KMS resource name, or Azure Key
@@ -753,7 +787,8 @@ test-kms-signer OPTIONS
                       Serve the Horizon audit from recorded JSON fixtures
   --json              Emit the report as JSON
 
-      --completion <sh>   Print a shell completion script for bash, zsh, or fish
+      --completion <sh>   Print a shell completion script for bash, zsh, fish,
+                          powershell, nushell, or elvish
                           (e.g. eval "$(stellar-toml-lint --completion zsh)")
   -v, --version
   -h, --help
@@ -3947,6 +3982,13 @@ async function main(argv: string[]): Promise<number> {
     return 2;
   }
 
+  if (cli.fix && cli.fixInteractive) {
+    process.stderr.write(
+      'Use either --fix or --fix-interactive, not both.\n\nRun with --help for usage.\n',
+    );
+    return 2;
+  }
+
   if (cli.runSandboxedPlugin !== undefined) {
     return runSandboxedPlugin(cli.runSandboxedPlugin, cli.sandboxFuel);
   }
@@ -3966,6 +4008,55 @@ async function main(argv: string[]): Promise<number> {
   }
 
   const color = cli.color ?? shouldUseColor();
+
+  if (cli.explain !== undefined) {
+    if (cli.format !== 'text' && cli.format !== 'json' && cli.format !== 'markdown') {
+      process.stderr.write(
+        `--explain supports --format text, json, or markdown, not "${cli.format}".\n`,
+      );
+      return 2;
+    }
+    try {
+      process.stdout.write(new RuleExplainer().explain(cli.explain, { format: cli.format, color }));
+    } catch (error) {
+      process.stderr.write(`${message(error)}\n`);
+      return 2;
+    }
+    return 0;
+  }
+
+  if (cli.listRules) {
+    const explainer = new RuleExplainer();
+    const options = {
+      ...(cli.category !== undefined ? { category: cli.category } : {}),
+      ...(cli.fixableOnly ? { fixableOnly: true } : {}),
+    };
+    if (cli.format === 'json') {
+      process.stdout.write(`${JSON.stringify(explainer.listDocs(options), null, 2)}\n`);
+    } else if (cli.format === 'markdown') {
+      const lines = explainer
+        .listDocs(options)
+        .map((doc) => `- \`${doc.id}\` (${doc.severity}) — ${doc.summary}`);
+      process.stdout.write(`${lines.join('\n')}\n`);
+    } else if (cli.format === 'text') {
+      process.stdout.write(explainer.list({ ...options, color }));
+    } else {
+      process.stderr.write(
+        `--list-rules supports --format text, json, or markdown, not "${cli.format}".\n`,
+      );
+      return 2;
+    }
+    return 0;
+  }
+
+  if (cli.fixInteractive) {
+    try {
+      assertInteractiveTTY(process.stdin, process.stdout);
+    } catch {
+      process.stderr.write(`${INTERACTIVE_TTY_GUIDANCE}\n`);
+      return 2;
+    }
+  }
 
   if (cli.sortKeys) return sortKeysCommand(cli, color);
   if (cli.detectOrphans || cli.pruneOrphaned) return orphanCommand(cli, color);
@@ -4170,14 +4261,49 @@ async function main(argv: string[]): Promise<number> {
           maxWarnings ??= config.maxWarnings;
           const rules = { ...config.rules, ...cli.rules };
 
-          const source = path === '-' ? await readStdin() : await readFile(path, 'utf8');
-          let fileResult = lint(source, {
+          let source = path === '-' ? await readStdin() : await readFile(path, 'utf8');
+          const lintOptions = {
             strict: fileStrict,
             rules,
             checkNetwork: cli.checkNetwork,
             ...(cli.domain ? { domain: cli.domain } : {}),
             ...pluginOptions,
-          });
+          };
+          let fileResult = lint(source, lintOptions);
+
+          if ((cli.fix || cli.fixInteractive) && path === '-') {
+            throw new Error(
+              '--fix and --fix-interactive need a file path; there is nowhere to write stdin fixes.',
+            );
+          }
+          if (cli.fixInteractive) {
+            const reviewer = new InteractiveFixReviewer({
+              input: process.stdin,
+              output: process.stdout,
+              color,
+              path,
+            });
+            const review = await reviewer.review(source, fileResult.diagnostics);
+            if (review.aborted) {
+              process.stdout.write('Aborted; no files were changed.\n');
+              return 0;
+            }
+            if (review.changed) {
+              await writeFile(path, review.content, 'utf8');
+              source = review.content;
+              fileResult = lint(source, lintOptions);
+              process.stdout.write(`Applied ${review.approvedHunks.length} hunk(s) to ${path}.\n`);
+            } else if (fileResult.diagnostics.some((diagnostic) => diagnostic.fix !== undefined)) {
+              process.stdout.write(`No hunks applied; ${path} is unchanged.\n`);
+            }
+          } else if (cli.fix) {
+            const fixed = applyFixes(source, fileResult.diagnostics);
+            if (fixed !== source) {
+              await writeFile(path, fixed, 'utf8');
+              source = fixed;
+              fileResult = lint(source, lintOptions);
+            }
+          }
 
           if (cli.auditSecrets) {
             const halted = await auditSecretsOrHalt(fileResult.parsed, source, rules);
@@ -4679,6 +4805,10 @@ function render(
       return formatCheckstyle(result, name, VERSION);
     case 'markdown':
       return formatMarkdown(result, name);
+    case 'unix':
+      return formatUnixErrorformat(result, name);
+    case 'table-json':
+      return formatTableJson(result, name);
     case 'text':
       return formatText(result, {
         filename: name,
@@ -4789,8 +4919,35 @@ function parseArgs(argv: string[]): Cli | 'handled' {
         return 'handled';
 
       case '--list-rules':
-        process.stdout.write(listRules());
-        return 'handled';
+        cli.listRules = true;
+        break;
+
+      case '--category': {
+        const value = requireValue(argv, ++i, arg);
+        if (!(RULE_CATEGORIES as readonly string[]).includes(value)) {
+          throw new Error(
+            `Unknown rule category "${value}". Expected one of: ${RULE_CATEGORIES.join(', ')}.`,
+          );
+        }
+        cli.category = value;
+        break;
+      }
+
+      case '--fixable-only':
+        cli.fixableOnly = true;
+        break;
+
+      case '--explain':
+        cli.explain = requireValue(argv, ++i, arg);
+        break;
+
+      case '--fix':
+        cli.fix = true;
+        break;
+
+      case '--fix-interactive':
+        cli.fixInteractive = true;
+        break;
 
       case '--json-schema':
         process.stdout.write(`${JSON.stringify(getTomlJsonSchema(), null, 2)}\n`);
@@ -4799,7 +4956,9 @@ function parseArgs(argv: string[]): Cli | 'handled' {
       case '--completion': {
         const shell = requireValue(argv, i + 1, arg);
         if (!isCompletionShell(shell)) {
-          throw new Error(`Unknown shell "${shell}". Expected bash, zsh, or fish.`);
+          throw new Error(
+            `Unknown shell "${shell}". Expected bash, zsh, fish, powershell, nushell, or elvish.`,
+          );
         }
         process.stdout.write(generateCompletion(shell, allRules));
         return 'handled';
@@ -4839,7 +4998,7 @@ function parseArgs(argv: string[]): Cli | 'handled' {
         const value = requireValue(argv, ++i, arg);
         if (!isFormat(value)) {
           throw new Error(
-            `Unknown format "${value}". Expected text, json, ndjson, sarif, github, junit, html, checkstyle, or markdown.`,
+            `Unknown format "${value}". Expected text, json, ndjson, sarif, github, junit, html, checkstyle, markdown, unix, or table-json.`,
           );
         }
         cli.format = value;
@@ -5472,16 +5631,10 @@ function isFormat(value: string): value is Format {
     value === 'junit' ||
     value === 'html' ||
     value === 'checkstyle' ||
-    value === 'markdown'
+    value === 'markdown' ||
+    value === 'unix' ||
+    value === 'table-json'
   );
-}
-
-function listRules(): string {
-  const width = Math.max(...allRules.map((r) => r.id.length));
-  const lines = allRules.map(
-    (r) => `  ${r.id.padEnd(width)}  ${r.severity.padEnd(7)}  ${r.description}`,
-  );
-  return `${allRules.length} rules\n\n${lines.join('\n')}\n`;
 }
 
 /** Expands a file or directory into the YAML manifests the auditor should read. */
