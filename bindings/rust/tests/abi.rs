@@ -51,9 +51,11 @@ fn options_round_trip_the_golden_request() {
     assert_eq!(options.domain.as_deref(), Some("example.com"));
     assert_eq!(options.strict, Some(true));
 
-    let encoded: Value =
-        serde_json::from_slice(&encode_request(request["source"].as_str().unwrap(), &options))
-            .unwrap();
+    let encoded: Value = serde_json::from_slice(&encode_request(
+        request["source"].as_str().unwrap(),
+        &options,
+    ))
+    .unwrap();
     assert_eq!(encoded, request);
 }
 
@@ -103,7 +105,10 @@ fn transport_errors_propagate() {
         requests: Mutex::new(Vec::new()),
     });
     let error = linter.lint_str("", &LintOptions::default()).unwrap_err();
-    assert_eq!(error.to_string(), "linter module exited with status 3: refused");
+    assert_eq!(
+        error.to_string(),
+        "linter module exited with status 3: refused"
+    );
 }
 
 #[cfg(feature = "wasmtime")]
@@ -114,7 +119,9 @@ fn wasmtime_transport_runs_the_module_when_available() {
         return;
     };
     let linter = Linter::from_file(path).unwrap();
-    let report = linter.lint_str("VERSION = \"2.7.0\"\n", &LintOptions::default()).unwrap();
+    let report = linter
+        .lint_str("VERSION = \"2.7.0\"\n", &LintOptions::default())
+        .unwrap();
     assert_eq!(report.counts.len(), 3);
 }
 

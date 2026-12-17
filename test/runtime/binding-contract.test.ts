@@ -16,7 +16,13 @@ import {
   type AbiContract,
 } from '../../src/runtime/bindingContract.js';
 
-const TYPES = readFileSync('src/types.ts', 'utf8');
+/**
+ * Reads a checked-in file with LF line endings. Windows checkouts use CRLF,
+ * and the drift tests edit the text with `\n`-terminated patterns.
+ */
+const source = (path: string): string => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
+
+const TYPES = source('src/types.ts');
 const SAMPLE = JSON.parse(readFileSync('bindings/testdata/abi-sample.json', 'utf8'));
 const contract = buildAbiContract(TYPES);
 

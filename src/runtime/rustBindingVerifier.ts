@@ -81,9 +81,24 @@ export function applyRenameAll(ident: string, rule: string | undefined): string 
   }
 }
 
+/**
+ * The inside of a `#[...]` attribute, allowing one level of nested brackets
+ * (`#[doc = "[link]"]`).
+ *
+ * Every character class excludes both brackets, so each character can match
+ * in exactly one place: the pattern runs in linear time even on hostile input
+ * such as long runs of `[[]]`.
+ */
+const ATTRIBUTE_BODY = String.raw`[^[\]]*(?:\[[^[\]]*\][^[\]]*)*`;
+const ATTRIBUTE = new RegExp(String.raw`#\[(${ATTRIBUTE_BODY})\]`, 'g');
+const ITEM = new RegExp(
+  String.raw`((?:#\[${ATTRIBUTE_BODY}\]\s*)*)pub\s+(struct|enum)\s+(\w+)[^{;]*\{`,
+  'g',
+);
+
 /** All `#[...]` attributes in a run of text, without the `#[` `]`. */
 function attributes(text: string): string[] {
-  return [...text.matchAll(/#\[([^\]]*(?:\[[^\]]*\][^\]]*)*)\]/g)].map((m) => m[1] as string);
+  return [...text.matchAll(ATTRIBUTE)].map((m) => m[1] as string);
 }
 
 function serdeValue(attrs: string[], key: string): string | undefined {
@@ -105,9 +120,7 @@ function hasSerdeFlag(attrs: string[], flag: string): boolean {
 export function parseRustTypes(source: string): RustItem[] {
   const code = stripCComments(source, { singleQuote: 'char' });
   const items: RustItem[] = [];
-  const pattern = /((?:#\[[^\]]*(?:\[[^\]]*\][^\]]*)*\]\s*)*)pub\s+(struct|enum)\s+(\w+)[^{;]*\{/g;
-
-  for (const match of code.matchAll(pattern)) {
+  for (const match of code.matchAll(ITEM)) {
     const [header, attrText, kind, name] = match as unknown as [string, string, string, string];
     const attrs = attributes(attrText);
     const derives = attrs
@@ -121,7 +134,7 @@ export function parseRustTypes(source: string): RustItem[] {
     const members: RustItem['members'] = [];
     for (const part of splitTopLevel(body, ',')) {
       const memberAttrs = attributes(part);
-      const declaration = part.replace(/#\[[^\]]*(?:\[[^\]]*\][^\]]*)*\]/g, '').trim();
+      const declaration = part.replace(ATTRIBUTE, '').trim();
       if (hasSerdeFlag(memberAttrs, 'skip')) continue;
 
       if (kind === 'struct') {

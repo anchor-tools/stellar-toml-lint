@@ -7,7 +7,7 @@ name = "stellar-toml-lint"
 version = "0.1.0"
 description = "Offline SEP-1 linter for stellar.toml, running the stellar-toml-lint WebAssembly module in-process via Wasmtime."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "anchor-tools", email = "anchortools23@gmail.com" }]
@@ -21,7 +21,7 @@ classifiers = [
   "Topic :: Software Development :: Quality Assurance",
   "Typing :: Typed",
 ]
-dependencies = ["wasmtime>=20"]
+dependencies = ["wasmtime>=51"]
 
 [project.optional-dependencies]
 test = ["pytest>=7"]

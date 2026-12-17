@@ -110,8 +110,8 @@ pub use wasmtime_host::WasmtimeTransport;
 mod wasmtime_host {
     use super::{LintError, Transport};
     use wasmtime::{Engine, Linker, Module, Store};
-    use wasmtime_wasi::pipe::{MemoryInputPipe, MemoryOutputPipe};
-    use wasmtime_wasi::preview1::{self, WasiP1Ctx};
+    use wasmtime_wasi::p1::{self, WasiP1Ctx};
+    use wasmtime_wasi::p2::pipe::{MemoryInputPipe, MemoryOutputPipe};
     use wasmtime_wasi::{I32Exit, WasiCtxBuilder};
 
     /// Largest stdout/stderr the host will buffer from one run.
@@ -147,7 +147,7 @@ mod wasmtime_host {
 
         fn from_parts(engine: Engine, module: Module) -> Result<Self, LintError> {
             let mut linker = Linker::new(&engine);
-            preview1::add_to_linker_sync(&mut linker, |ctx| ctx)
+            p1::add_to_linker_sync(&mut linker, |ctx| ctx)
                 .map_err(|e| LintError::Module(format!("{e:#}")))?;
             Ok(WasmtimeTransport {
                 engine,
@@ -189,7 +189,9 @@ mod wasmtime_host {
             if code != 0 {
                 return Err(LintError::Exit {
                     code,
-                    stderr: String::from_utf8_lossy(&stderr.contents()).trim().to_string(),
+                    stderr: String::from_utf8_lossy(&stderr.contents())
+                        .trim()
+                        .to_string(),
                 });
             }
             Ok(stdout.contents().to_vec())

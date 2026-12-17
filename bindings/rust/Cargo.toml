@@ -2,7 +2,7 @@
 name = "stellar-toml-lint"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.78"
+rust-version = "1.97"
 license = "Apache-2.0"
 description = "Offline SEP-1 linter for stellar.toml, running the stellar-toml-lint WebAssembly module in-process with Wasmtime."
 repository = "https://github.com/anchor-tools/stellar-toml-lint"
@@ -26,5 +26,6 @@ wasmtime = ["dep:wasmtime", "dep:wasmtime-wasi"]
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-wasmtime = { version = "25", optional = true }
-wasmtime-wasi = { version = "25", optional = true }
+# Keep these current: older releases carry sandbox-escape advisories.
+wasmtime = { version = "51", optional = true }
+wasmtime-wasi = { version = "51", optional = true }

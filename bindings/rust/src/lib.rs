@@ -26,7 +26,7 @@
 mod runner;
 mod types;
 
-pub use runner::{decode_response, encode_request, LintError, Linter, Transport, ENV_MODULE_PATH};
 #[cfg(feature = "wasmtime")]
 pub use runner::WasmtimeTransport;
+pub use runner::{decode_response, encode_request, LintError, Linter, Transport, ENV_MODULE_PATH};
 pub use types::{Diagnostic, Fix, LintOptions, LintReport, Position, RuleCategory, Severity};

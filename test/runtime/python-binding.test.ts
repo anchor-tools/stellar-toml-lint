@@ -12,9 +12,15 @@ import {
   verifyPythonBinding,
 } from '../../src/runtime/pythonBindingGenerator.js';
 
-const TYPES = readFileSync('src/types.ts', 'utf8');
-const PYTHON = readFileSync(PYTHON_TYPES_PATH, 'utf8');
-const PYPROJECT = readFileSync('bindings/python/pyproject.toml', 'utf8');
+/**
+ * Reads a checked-in file with LF line endings. Windows checkouts use CRLF,
+ * and the drift tests edit the text with `\n`-terminated patterns.
+ */
+const source = (path: string): string => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
+
+const TYPES = source('src/types.ts');
+const PYTHON = source(PYTHON_TYPES_PATH);
+const PYPROJECT = source('bindings/python/pyproject.toml');
 const contract = buildAbiContract(TYPES);
 
 describe('Python binding parity', () => {
@@ -22,6 +28,10 @@ describe('Python binding parity', () => {
     const report = verifyPythonBinding(TYPES, PYTHON);
     expect(report.findings).toEqual([]);
     expect(report).toMatchObject({ ok: true, binding: 'python', file: PYTHON_TYPES_PATH });
+    // A Windows checkout has CRLF line endings on both sides.
+    expect(
+      verifyPythonBinding(TYPES.replace(/\n/g, '\r\n'), PYTHON.replace(/\n/g, '\r\n')).findings,
+    ).toEqual([]);
   });
 
   it('maps snake_case attributes to camelCase JSON keys', () => {

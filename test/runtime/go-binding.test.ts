@@ -9,14 +9,20 @@ import {
   verifyGoModule,
 } from '../../src/runtime/goBindingVerifier.js';
 
-const TYPES = readFileSync('src/types.ts', 'utf8');
-const GO = readFileSync(GO_TYPES_PATH, 'utf8');
-const GO_MOD = readFileSync('bindings/go/go.mod', 'utf8');
+/**
+ * Reads a checked-in file with LF line endings. Windows checkouts use CRLF,
+ * and the drift tests edit the text with `\n`-terminated patterns.
+ */
+const source = (path: string): string => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
+
+const TYPES = source('src/types.ts');
+const GO = source(GO_TYPES_PATH);
+const GO_MOD = source('bindings/go/go.mod');
 const GO_SOURCES = readdirSync('bindings/go')
   .filter((name) => name.endsWith('.go'))
   .map((name) => ({
     path: `bindings/go/${name}`,
-    source: readFileSync(`bindings/go/${name}`, 'utf8'),
+    source: source(`bindings/go/${name}`),
   }));
 
 describe('Go binding parity', () => {
@@ -24,6 +30,11 @@ describe('Go binding parity', () => {
     const report = verifyGoBinding(TYPES, GO);
     expect(report.findings).toEqual([]);
     expect(report).toMatchObject({ ok: true, binding: 'go', file: GO_TYPES_PATH });
+    // A Windows checkout has CRLF line endings on both sides.
+    expect(
+      verifyGoBinding(TYPES.replace(/\n/g, '\r\n'), GO.replace(/\n/g, '\r\n')).findings,
+    ).toEqual([]);
+    expect(verifyGoModule(GO_MOD.replace(/\n/g, '\r\n'), [])).toEqual([]);
   });
 
   it('reads omitempty as optional and pointer fields by their tag', () => {

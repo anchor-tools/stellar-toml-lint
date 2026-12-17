@@ -9,9 +9,15 @@ import {
   rustContract,
 } from '../../src/runtime/rustBindingVerifier.js';
 
-const TYPES = readFileSync('src/types.ts', 'utf8');
-const RUST = readFileSync(RUST_TYPES_PATH, 'utf8');
-const CARGO = readFileSync('bindings/rust/Cargo.toml', 'utf8');
+/**
+ * Reads a checked-in file with LF line endings. Windows checkouts use CRLF,
+ * and the drift tests edit the text with `\n`-terminated patterns.
+ */
+const source = (path: string): string => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
+
+const TYPES = source('src/types.ts');
+const RUST = source(RUST_TYPES_PATH);
+const CARGO = source('bindings/rust/Cargo.toml');
 const verifier = new RustBindingParityVerifier(TYPES);
 
 describe('Rust binding parity', () => {
@@ -19,6 +25,12 @@ describe('Rust binding parity', () => {
     const report = verifier.verify(RUST);
     expect(report.findings).toEqual([]);
     expect(report).toMatchObject({ ok: true, binding: 'rust', file: RUST_TYPES_PATH });
+    // A Windows checkout has CRLF line endings on both sides.
+    expect(
+      new RustBindingParityVerifier(TYPES.replace(/\n/g, '\r\n')).verify(
+        RUST.replace(/\n/g, '\r\n'),
+      ).findings,
+    ).toEqual([]);
   });
 
   it('applies rename_all and Option<_> the way serde does', () => {
@@ -125,6 +137,18 @@ describe('Rust binding parity', () => {
       'A',
     ]);
     expect(items.find((item) => item.name === 'Open')?.members).toEqual([]);
+  });
+
+  it('parses hostile attribute text in linear time (no ReDoS)', () => {
+    // The inputs CodeQL reported against the previous, ambiguous pattern. At
+    // this size that pattern would backtrack effectively forever.
+    for (const hostile of ['#[' + '[[]]#['.repeat(50_000), '#[[]' + '[[]'.repeat(50_000)]) {
+      const started = performance.now();
+      expect(parseRustTypes(`${hostile}\npub struct After { pub ok: bool }`)).toEqual([
+        expect.objectContaining({ name: 'After' }),
+      ]);
+      expect(performance.now() - started).toBeLessThan(1000);
+    }
   });
 
   it('implements every serde rename_all rule', () => {
