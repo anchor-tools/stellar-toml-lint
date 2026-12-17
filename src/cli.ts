@@ -5281,10 +5281,15 @@ async function runSubcommand(command: string, argv: string[]): Promise<number> {
       const json = JSON.stringify(rows, (_, value) =>
         typeof value === 'bigint' ? value.toString() : value,
       );
-      if (args.values.get('--format') === 'json') console.log(json);
+      if (args.values.get('--format') === 'json') process.stdout.write(json + '\n');
       else {
-        console.log('XLM reserve breakdown (stroops)');
-        console.table(JSON.parse(json));
+        process.stdout.write('XLM reserve breakdown (stroops)' + '\n');
+        for (const row of rows) {
+          for (const [label, value] of Object.entries(row)) {
+            process.stdout.write(label.padEnd(16) + ' | ' + String(value) + '\n');
+          }
+          process.stdout.write('\n');
+        }
       }
       return rows.some((row) => row.warnings.length) ? 1 : 0;
     }
