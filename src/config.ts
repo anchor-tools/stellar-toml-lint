@@ -156,14 +156,18 @@ async function isFile(path: string): Promise<boolean> {
 async function readAndParse(path: string, pluginRuleIds: readonly string[]): Promise<ParsedEntry> {
   try {
     const content = await readFile(path, 'utf8');
-    return { ok: true, config: validate(path, content, pluginRuleIds) };
+    return { ok: true, config: parseConfig(path, content, pluginRuleIds) };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error : new Error(String(error)) };
   }
 }
 
-/** Parses and defensively validates one config file's contents. */
-function validate(path: string, content: string, pluginRuleIds: readonly string[]): ProjectConfig {
+/** Parses and defensively validates one config file's contents. `path` only labels errors. */
+export function parseConfig(
+  path: string,
+  content: string,
+  pluginRuleIds: readonly string[] = [],
+): ProjectConfig {
   let raw: unknown;
   try {
     raw = JSON.parse(content);

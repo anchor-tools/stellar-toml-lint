@@ -261,6 +261,10 @@ class BlockParser {
   private parseMappingValue(rawValue: string, indent: number, line: SourceLine): unknown {
     if (rawValue === '') {
       const next = this.peek();
+      // YAML lets a sequence sit at the same indentation as its parent key.
+      if (next && next.indent === indent && this.isSequenceItem(next.content)) {
+        return this.parseSequence(indent);
+      }
       return next && next.indent > indent ? this.parseBlock(indent + 1) : null;
     }
     if (isBlockScalarIndicator(rawValue)) {
