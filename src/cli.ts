@@ -296,6 +296,18 @@ import {
 } from './supply-chain/cli.js';
 import type { Diagnostic, LintOptions, LintResult, RuleOverrides } from './types.js';
 import type { SemanticRule } from './engine/semanticRuleEngine.js';
+import {
+  AuditHistoryWarehouse,
+  renderTrendText,
+  type TrendWindow,
+} from './analytics/auditWarehouse.js';
+import { ColumnarAnalyticsExporter, type SqlDialect } from './analytics/columnarExporter.js';
+import {
+  EcosystemLeaderboardAggregator,
+  type AnchorBatchInput,
+  type PillarWeights,
+} from './analytics/leaderboardAggregator.js';
+import { SignedAttestationEngine } from './analytics/signedAttestation.js';
 
 const VERSION = '0.1.0';
 const DEFAULT_PATH = 'stellar.toml';
@@ -311,7 +323,8 @@ type Format =
   | 'checkstyle'
   | 'markdown'
   | 'syslog'
-  | 'journald';
+  | 'journald'
+  | 'columnar';
 
 interface Cli {
   noSuggestions?: boolean;
@@ -906,6 +919,10 @@ const SUBCOMMANDS = new Set([
   'sandbox',
   'audit-rpc-parity',
   'verify-ledger-chain',
+  'history',
+  'export-ddl',
+  'leaderboard',
+  'attest',
   ...SUPPLY_CHAIN_COMMANDS,
 ]);
 
@@ -4811,6 +4828,27 @@ function render(
       return formatSyslog(result, name, { domain: cli.domain });
     case 'journald':
       return formatJournald(result, name, { domain: cli.domain });
+    case 'columnar': {
+      const exporter = new ColumnarAnalyticsExporter();
+      let parsedDoc: Record<string, unknown> | undefined;
+      if (source) {
+        try {
+          parsedDoc = parseToml(source) as Record<string, unknown>;
+        } catch {
+          parsedDoc = undefined;
+        }
+      }
+      const arrow = exporter.exportArrowJson([
+        {
+          runId: `${Date.now()}`,
+          domain: cli.domain ?? name,
+          file: name,
+          result,
+          parsed: parsedDoc,
+        },
+      ]);
+      return `${JSON.stringify(arrow, null, 2)}\n`;
+    }
     case 'text':
       return formatText(result, {
         filename: name,
@@ -5495,6 +5533,14 @@ async function runSubcommand(command: string, argv: string[]): Promise<number> {
     }
     case 'verify-ledger-chain':
       return runVerifyLedgerChain(argv);
+    case 'history':
+      return runHistorySubcommand(argv);
+    case 'export-ddl':
+      return runExportDdlSubcommand(argv);
+    case 'leaderboard':
+      return runLeaderboardSubcommand(argv);
+    case 'attest':
+      return runAttestSubcommand(argv);
     default:
       if (SUPPLY_CHAIN_COMMANDS.has(command)) return runSupplyChainCommand(command, argv);
       throw new Error(`Unknown command "${command}".`);
@@ -5709,7 +5755,8 @@ function isFormat(value: string): value is Format {
     value === 'checkstyle' ||
     value === 'markdown' ||
     value === 'syslog' ||
-    value === 'journald'
+    value === 'journald' ||
+    value === 'columnar'
   );
 }
 
@@ -6164,4 +6211,206 @@ async function aggregatePrivateCommand(args: string[]): Promise<number> {
     process.stderr.write(`Aggregate-private error: ${message(err)}\n`);
     return 2;
   }
+}
+
+async function runHistorySubcommand(argv: string[]): Promise<number> {
+  const action = argv[0];
+  const rest = argv.slice(1);
+  const args = parseSubcommandArgs(rest, [
+    '--domain',
+    '--db',
+    '--window',
+    '--retain-days',
+    '--format',
+    '--file',
+  ]);
+  const dbPath = args.values.get('--db') ?? join(process.cwd(), '.stellar-toml-audit.db');
+  const format = args.values.get('--format') ?? 'text';
+  const warehouse = new AuditHistoryWarehouse({ dbPath });
+  await warehouse.init();
+
+  try {
+    if (action === 'record') {
+      const file = args.values.get('--file') ?? args.positionals[0] ?? DEFAULT_PATH;
+      const domain = args.values.get('--domain') ?? basename(file);
+      const content = await readFile(file, 'utf8');
+      const result = lint(content, { domain });
+      const snapshot = warehouse.recordRun({ domain, file, content, result });
+      if (format === 'json') {
+        process.stdout.write(`${JSON.stringify(snapshot, null, 2)}\n`);
+      } else {
+        process.stdout.write(
+          `Recorded run #${snapshot.id} for ${snapshot.domain} (score: ${snapshot.readinessScore}, errors: ${snapshot.errorCount}, warnings: ${snapshot.warningCount})\n`,
+        );
+      }
+      return 0;
+    }
+
+    if (action === 'trend') {
+      const domain = args.values.get('--domain');
+      if (!domain) throw new Error('history trend requires --domain <domain>.');
+      const rawWindow = args.values.get('--window') ?? '30d';
+      const windowVal: TrendWindow =
+        rawWindow === '7d' || rawWindow === '30d' || rawWindow === '90d'
+          ? rawWindow
+          : Number(rawWindow);
+      const trend = warehouse.getScoreTrend(domain, windowVal);
+      const regression = warehouse.detectRegression(domain);
+      if (format === 'json') {
+        process.stdout.write(`${JSON.stringify({ trend, regression }, null, 2)}\n`);
+      } else {
+        process.stdout.write(renderTrendText(trend, regression));
+      }
+      return regression.detected ? 1 : 0;
+    }
+
+    if (action === 'prune') {
+      const retainDays = Number(args.values.get('--retain-days') ?? '90');
+      const deleted = warehouse.prune(retainDays);
+      if (format === 'json') {
+        process.stdout.write(`${JSON.stringify({ deleted, retainDays }, null, 2)}\n`);
+      } else {
+        process.stdout.write(`Pruned ${deleted} audit run(s) older than ${retainDays} day(s).\n`);
+      }
+      return 0;
+    }
+
+    throw new Error(`Unknown history action "${action ?? ''}". Expected record, trend, or prune.`);
+  } finally {
+    warehouse.close();
+  }
+}
+
+async function runExportDdlSubcommand(argv: string[]): Promise<number> {
+  const args = parseSubcommandArgs(argv, ['--dialect']);
+  const dialect = (args.values.get('--dialect') ?? 'duckdb') as SqlDialect;
+  const exporter = new ColumnarAnalyticsExporter();
+  process.stdout.write(exporter.generateDdl(dialect));
+  return 0;
+}
+
+async function runLeaderboardSubcommand(argv: string[]): Promise<number> {
+  const args = parseSubcommandArgs(argv, ['--input', '--format', '--policy']);
+  const inputPath = args.values.get('--input');
+  if (!inputPath) {
+    throw new Error('leaderboard requires --input <batch-results.json>.');
+  }
+  const format = args.values.get('--format') ?? 'md';
+  const raw = JSON.parse(await readFile(inputPath, 'utf8')) as AnchorBatchInput[];
+
+  let weights: Partial<PillarWeights> | undefined;
+  const policyPath = args.values.get('--policy');
+  if (policyPath) {
+    const policy = JSON.parse(await readFile(policyPath, 'utf8')) as {
+      weights?: Partial<PillarWeights>;
+    };
+    weights = policy.weights;
+  }
+
+  const aggregator = new EcosystemLeaderboardAggregator({ weights });
+  const report = aggregator.aggregate(raw);
+
+  if (format === 'json') {
+    process.stdout.write(aggregator.renderJson(report));
+  } else if (format === 'html') {
+    process.stdout.write(aggregator.renderHtml(report));
+  } else {
+    process.stdout.write(aggregator.renderMarkdown(report));
+  }
+  return 0;
+}
+
+async function runAttestSubcommand(argv: string[]): Promise<number> {
+  const action = argv[0];
+  const rest = argv.slice(1);
+  const engine = new SignedAttestationEngine();
+
+  if (action === 'sign') {
+    const args = parseSubcommandArgs(rest, [
+      '--file',
+      '--key-file',
+      '--domain',
+      '--preset',
+      '--ttl',
+      '--format',
+    ]);
+    const file = args.values.get('--file') ?? args.positionals[0] ?? DEFAULT_PATH;
+    const keyFile = args.values.get('--key-file');
+    const envKey = process.env.STELLAR_TOML_LINT_ATTEST_KEY;
+    const privateKey = keyFile ? await readFile(keyFile, 'utf8') : envKey;
+    if (!privateKey) {
+      throw new Error(
+        'attest sign requires a signing key via STELLAR_TOML_LINT_ATTEST_KEY env var or --key-file <path>.',
+      );
+    }
+
+    const tomlContent = await readFile(file, 'utf8');
+    const domain = args.values.get('--domain') ?? basename(file);
+    const preset = args.values.get('--preset') ?? 'default';
+    const ttlSeconds = args.values.get('--ttl') ? Number(args.values.get('--ttl')) : undefined;
+    const result = lint(tomlContent, { domain });
+    const errorCount = result.diagnostics.filter((d) => d.severity === 'error').length;
+    const warningCount = result.diagnostics.filter((d) => d.severity === 'warning').length;
+
+    const receipt = engine.sign({
+      tomlContent,
+      linterVersion: VERSION,
+      preset,
+      passed: result.ok,
+      errorCount,
+      warningCount,
+      subjectDomain: domain,
+      ttlSeconds,
+      privateKey,
+    });
+
+    const format = args.values.get('--format') ?? 'json';
+    if (format === 'text') {
+      process.stdout.write(`${receipt.jws}\n`);
+    } else {
+      process.stdout.write(`${JSON.stringify(receipt, null, 2)}\n`);
+    }
+    return 0;
+  }
+
+  if (action === 'verify') {
+    const args = parseSubcommandArgs(rest, ['--receipt', '--file', '--pubkey', '--format']);
+    const receiptArg = args.values.get('--receipt');
+    const file = args.values.get('--file');
+    const pubkeyArg = args.values.get('--pubkey');
+    if (!receiptArg || !file || !pubkeyArg) {
+      throw new Error(
+        'attest verify requires --receipt <jws>, --file <stellar.toml>, and --pubkey <key>.',
+      );
+    }
+
+    let jws = receiptArg;
+    if (!receiptArg.includes('.')) {
+      jws = (await readFile(receiptArg, 'utf8')).trim();
+    }
+    let publicKey = pubkeyArg;
+    if (
+      !pubkeyArg.startsWith('G') &&
+      !pubkeyArg.startsWith('-----BEGIN') &&
+      !pubkeyArg.startsWith('{')
+    ) {
+      publicKey = (await readFile(pubkeyArg, 'utf8')).trim();
+    }
+
+    const tomlContent = await readFile(file, 'utf8');
+    const verification = engine.verify({ jws, tomlContent, publicKey });
+    const format = args.values.get('--format') ?? 'json';
+    if (format === 'text') {
+      process.stdout.write(
+        verification.valid
+          ? `VALID attestation for ${verification.payload?.subjectDomain}\n`
+          : `INVALID attestation: ${verification.reason}\n`,
+      );
+    } else {
+      process.stdout.write(`${JSON.stringify(verification, null, 2)}\n`);
+    }
+    return verification.valid ? 0 : 1;
+  }
+
+  throw new Error(`Unknown attest action "${action ?? ''}". Expected sign or verify.`);
 }
