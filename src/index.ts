@@ -1857,3 +1857,58 @@ export type {
   PrivateQueryResult,
   QueryBudgetEntry,
 } from './analytics/differentialPrivacy.js';
+export {
+  AuditHistoryWarehouse,
+  WAREHOUSE_SCHEMA_VERSION,
+  computeReadinessScore,
+  renderTrendText,
+  sha256Hex,
+} from './analytics/auditWarehouse.js';
+export type {
+  AuditFindingRecord,
+  AuditRunSnapshot,
+  AuditWarehouseOptions,
+  FlappingRuleEntry,
+  MttrEntry,
+  RecordRunInput,
+  RegressionAlert,
+  ScoreTrendPoint,
+  ScoreTrendReport,
+  StorageBackend,
+  TrendWindow,
+} from './analytics/auditWarehouse.js';
+export { ANALYTICS_SCHEMAS, ColumnarAnalyticsExporter } from './analytics/columnarExporter.js';
+export type {
+  AnalyticsTableName,
+  ArrowLogicalType,
+  BatchDomainReport,
+  ColumnarBatch,
+  ColumnFieldSchema,
+  SqlDialect,
+  TableSchema,
+} from './analytics/columnarExporter.js';
+export {
+  DEFAULT_PILLAR_WEIGHTS,
+  EcosystemLeaderboardAggregator,
+  assignTierBadge,
+  computePercentile,
+} from './analytics/leaderboardAggregator.js';
+export type {
+  AnchorBatchInput,
+  AnchorLeaderboardEntry,
+  CohortStatistics,
+  LeaderboardOptions,
+  LeaderboardReport,
+  PillarName,
+  PillarWeights,
+  TierBadge,
+  TopViolationEntry,
+} from './analytics/leaderboardAggregator.js';
+export { SignedAttestationEngine } from './analytics/signedAttestation.js';
+export type {
+  AttestationPayload,
+  AttestationReceipt,
+  SignAttestationInput,
+  VerifyAttestationInput,
+  VerifyAttestationResult,
+} from './analytics/signedAttestation.js';
