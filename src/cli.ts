@@ -29,6 +29,7 @@ import {
   renderFeeVersionJson,
   renderFeeVersionMarkdown,
 } from './horizon/rpcFeeVersionTester.js';
+import { AUDIT_COMMANDS, runAuditCommand } from './horizon/auditCommands.js';
 import { assertKnownRule, loadConfig } from './config.js';
 import { loadPluginRules } from './engine/ruleLoader.js';
 import { lint, lintDomain, finalize, followTomlPointers } from './lint.js';
@@ -529,6 +530,16 @@ USAGE
                                          Compare two stellar.toml files, URLs or
                                          - (stdin) by value rather than by line;
                                          exit 1 on a breaking change
+
+AUDIT COMMANDS
+  audit-feebump --xdr <envelope_xdr> [--max-fee-xlm <n>]
+                          Verify a CAP-15 fee-bump envelope, signatures and fee cap
+  audit-orderbook --domain <domain> [--quote XLM]
+                          Analyze SDEX depth, spread and liquidity for declared assets
+  audit-horizon-async --horizon-url <url> [--result-xdr <b64>]
+                          Check /transactions_async support and decode result XDR
+  audit-core-cfg --core-cfg <stellar-core.cfg> --toml <stellar.toml>
+                          Cross-check stellar-core.cfg against stellar.toml
 
 OPTIONS
   -d, --domain <domain>   Domain serving the file. Enables CORS, content-type and
@@ -3932,6 +3943,9 @@ async function ciScorecardCommand(args: string[]): Promise<number> {
 }
 
 async function main(argv: string[]): Promise<number> {
+  if (argv[0] !== undefined && AUDIT_COMMANDS.has(argv[0])) {
+    return runAuditCommand(argv);
+  }
   // `--bundle-offline <out>` is the flag form of `bundle create --out <out>`.
   if (argv[0] === '--bundle-offline') argv = ['bundle', 'create', '--out', ...argv.slice(1)];
   if (argv[0] !== undefined && SUBCOMMANDS.has(argv[0])) {
