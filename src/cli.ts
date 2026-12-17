@@ -269,7 +269,6 @@ import { runClockSkewCli } from './resilience/clockSkewAuditor.js';
 import { runIdempotencyCli } from './resilience/idempotencyKeyVerifier.js';
 import { runGenerateSbomCli } from './supply-chain/sbomGenerator.js';
 import { runSriCli } from './supply-chain/sriVerifier.js';
-import type { LintResult, RuleOverrides, Severity } from './types.js';
 import { loadPolicy, validatePolicy, evaluatePolicy } from './policy/engine.js';
 import { createFixtureFetch } from './mock-fixtures.js';
 import { runLspServer } from './lsp/server.js';
@@ -910,20 +909,7 @@ EXAMPLES
   stellar-toml-lint --sort-keys                    # apply it
   stellar-toml-lint public/.well-known/stellar.toml --check-network \\\\
     --mock-fixtures ./test/fixtures/network
-async function main(argv: string[]): Promise<number> {
-  if (argv[0] === 'audit-clock-skew') return runClockSkewCli(argv.slice(1));
-  if (argv[0] === 'audit-idempotency') return runIdempotencyCli(argv.slice(1));
-  if (argv[0] === 'generate-sbom') return runGenerateSbomCli(argv.slice(1));
-  if (argv[0] === 'audit-sri') return runSriCli(argv.slice(1));
-  let cli: Cli;
-  try {
-    const parsed = parseArgs(argv);
-    if (parsed === 'handled') return 0;
-    cli = parsed;
-  } catch (error) {
-    process.stderr.write(`${message(error)}\n\nRun with --help for usage.\n`);
-    return 2;
-  }
+
 HORIZON COMMANDS
   stellar-toml-lint audit-reserves --account <pubkey> [--format json]
   stellar-toml-lint audit-rpc-feestats --urls <u1,u2>
@@ -4005,6 +3991,10 @@ async function ciScorecardCommand(args: string[]): Promise<number> {
 }
 
 async function main(argv: string[]): Promise<number> {
+  if (argv[0] === 'audit-clock-skew') return runClockSkewCli(argv.slice(1));
+  if (argv[0] === 'audit-idempotency') return runIdempotencyCli(argv.slice(1));
+  if (argv[0] === 'generate-sbom') return runGenerateSbomCli(argv.slice(1));
+  if (argv[0] === 'audit-sri') return runSriCli(argv.slice(1));
   if (argv[0] !== undefined && AUDIT_COMMANDS.has(argv[0])) {
     return runAuditCommand(argv);
   }

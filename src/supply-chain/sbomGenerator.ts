@@ -90,13 +90,13 @@ function readJson(path: string, label: string): unknown {
     text = readFileSync(path, 'utf8');
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`Could not read ${label} at ${path}: ${detail}`);
+    throw new Error(`Could not read ${label} at ${path}: ${detail}`, { cause: error });
   }
   try {
     return JSON.parse(text) as unknown;
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`Could not parse ${label} at ${path}: ${detail}`);
+    throw new Error(`Could not parse ${label} at ${path}: ${detail}`, { cause: error });
   }
 }
 
@@ -108,9 +108,7 @@ function licenseFrom(value: unknown): string | null {
 
 function sha512HexFromIntegrity(integrity: string | null): string | null {
   if (integrity === null) return null;
-  const token = integrity
-    .split(/\s+/)
-    .find((part) => part.startsWith('sha512-'));
+  const token = integrity.split(/\s+/).find((part) => part.startsWith('sha512-'));
   if (token === undefined) return null;
   const base64 = token.slice('sha512-'.length);
   if (base64 === '') return null;
@@ -177,9 +175,7 @@ export class SbomGenerator {
     if (!isRecord(raw)) throw new Error('package-lock.json must contain a JSON object');
     const lockVersion = raw.lockfileVersion;
     if (lockVersion !== 2 && lockVersion !== 3) {
-      throw new Error(
-        `Unsupported lockfileVersion ${String(lockVersion)}; expected 2 or 3.`,
-      );
+      throw new Error(`Unsupported lockfileVersion ${String(lockVersion)}; expected 2 or 3.`);
     }
     const packages = raw.packages;
     if (!isRecord(packages)) {
@@ -190,9 +186,7 @@ export class SbomGenerator {
     for (const [path, value] of Object.entries(packages)) {
       if (path === '' || !isRecord(value)) continue;
       const name =
-        typeof value.name === 'string' && value.name !== ''
-          ? value.name
-          : nameFromPath(path);
+        typeof value.name === 'string' && value.name !== '' ? value.name : nameFromPath(path);
       const version = typeof value.version === 'string' ? value.version : '';
       const integrity =
         typeof value.integrity === 'string' && value.integrity !== '' ? value.integrity : null;
@@ -303,7 +297,8 @@ export class SbomGenerator {
       if (component.sha512Hex !== null) {
         entry.hashes = [{ alg: 'SHA-512', content: component.sha512Hex }];
       }
-      if (component.resolved !== null) entry.externalReferences = [{ type: 'distribution', url: component.resolved }];
+      if (component.resolved !== null)
+        entry.externalReferences = [{ type: 'distribution', url: component.resolved }];
       return entry;
     });
 
@@ -343,15 +338,14 @@ export class SbomGenerator {
       },
       components: cdxComponents,
       dependencies: cdxDependencies,
-      ...(findings.length > 0 ? { properties: [{ name: 'sbom:findings', value: String(findings.length) }] } : {}),
+      ...(findings.length > 0
+        ? { properties: [{ name: 'sbom:findings', value: String(findings.length) }] }
+        : {}),
     };
   }
 
   /** Emits an SPDX 2.3 JSON object. */
-  toSpdx(
-    manifest: SbomPackageManifest,
-    components: SbomComponent[],
-  ): Record<string, unknown> {
+  toSpdx(manifest: SbomPackageManifest, components: SbomComponent[]): Record<string, unknown> {
     const rootId = 'SPDXRef-RootPackage';
     const rootPurl = buildPurl(manifest.name, manifest.version);
     const idByName = new Map<string, string>();
@@ -455,19 +449,22 @@ export class SbomGenerator {
     const manifest = this.readManifest();
     const components = this.readComponents();
     const findings = this.audit(manifest, components);
-    const bom = format === 'cyclonedx'
-      ? this.toCycloneDx(manifest, components, findings)
-      : this.toSpdx(manifest, components);
+    const bom =
+      format === 'cyclonedx'
+        ? this.toCycloneDx(manifest, components, findings)
+        : this.toSpdx(manifest, components);
     return { format, bom, components, findings };
   }
 }
 
-function parseSbomArgs(argv: string[]): {
-  format: SbomFormat;
-  out?: string;
-  dir?: string;
-  help?: boolean;
-} | { error: string } {
+function parseSbomArgs(argv: string[]):
+  | {
+      format: SbomFormat;
+      out?: string;
+      dir?: string;
+      help?: boolean;
+    }
+  | { error: string } {
   let format: SbomFormat | undefined;
   let out: string | undefined;
   let dir: string | undefined;
@@ -519,9 +516,7 @@ export function runGenerateSbomCli(argv: string[]): number {
     return 0;
   }
   try {
-    const generator = new SbomGenerator(
-      parsed.dir !== undefined ? { rootDir: parsed.dir } : {},
-    );
+    const generator = new SbomGenerator(parsed.dir !== undefined ? { rootDir: parsed.dir } : {});
     const document = generator.generate(parsed.format);
     const json = JSON.stringify(document.bom, null, 2) + '\n';
     if (parsed.out !== undefined) {

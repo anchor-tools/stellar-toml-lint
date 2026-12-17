@@ -31,8 +31,6 @@ export const emailMxRule: Rule = {
     }
 
     try {
-      // Dynamic import keeps the browser bundle free of Node built-ins.
-      const { resolveMx } = await import('node:dns/promises');
       const mxRecords = await resolveMx(domain);
       if (mxRecords.length === 0) {
         ctx.report({
