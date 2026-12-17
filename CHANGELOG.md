@@ -9,6 +9,20 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `LicenseComplianceScanner` and `audit-licenses` command: a dependency-free SPDX expression parser
+  (`AND`, `OR`, `WITH`, parentheses) and a scanner for `package-lock.json` v2/v3 and `node_modules`
+  with `permissive`, `apache2-compatible` and custom JSON policies. Reports copyleft, missing,
+  `UNLICENSED` and non-SPDX licenses with the dependency path that pulls them in.
+- `OfflineAuditBundler` and `bundle create` / `bundle verify` commands (alias `--bundle-offline`):
+  reproducible, SHA-256-manifested audit bundles for air-gapped networks. Verification checks every
+  entry, warns about stale Tier-1 snapshots, and lints with all TCP, UDP, DNS and `fetch` blocked.
+- `GitSignatureVerifier` and `audit-git-sigs` command: requires every commit in a range that touches
+  `stellar.toml` or a security policy file, and any given release tag, to carry a valid GPG or SSH
+  signature from an allowlisted key.
+- `OidcWorkloadValidator` and `audit-oidc-policy` command: audits AWS, GCP and Azure OIDC trust
+  policies for wildcard subjects, pull-request access, unlocked refs, and unpinned audiences,
+  issuers and environments, and evaluates sample token claims against the policy.
+
 - `RpcFeeVersionMatrixTester` and `audit-rpc-feestats` command for Soroban RPC
   `getFeeStats` / `getVersionInfo` compatibility and fee-percentile validation across providers.
 - `HorizonEffectsWatchdog` and `watch-effects` command with severity classification, durable
