@@ -30,11 +30,7 @@ describe('ClockSkewToleranceAuditor', () => {
   it('estimates offset from Date header with RTT/2 compensation', () => {
     const auditor = new ClockSkewToleranceAuditor();
     // Sent at 0s, received at 2s => midpoint 1s. Server says 11s => offset +10s.
-    const offset = auditor.estimateOffsetFromDateHeader(
-      new Date(11_000).toUTCString(),
-      0,
-      2000,
-    );
+    const offset = auditor.estimateOffsetFromDateHeader(new Date(11_000).toUTCString(), 0, 2000);
     expect(offset).toBeCloseTo(10, 3);
   });
 
@@ -73,9 +69,7 @@ describe('ClockSkewToleranceAuditor', () => {
     const long = auditor.checkChallengeWindow(1000, 2000);
     expect(long[0]?.rule).toBe(CLOCK_SKEW_RULES.longWindow);
 
-    expect(auditor.checkChallengeWindow(1000, 1000)[0]?.rule).toBe(
-      CLOCK_SKEW_RULES.invalidWindow,
-    );
+    expect(auditor.checkChallengeWindow(1000, 1000)[0]?.rule).toBe(CLOCK_SKEW_RULES.invalidWindow);
     expect(auditor.checkChallengeWindow(Number.NaN, 1000)[0]?.rule).toBe(
       CLOCK_SKEW_RULES.invalidWindow,
     );
@@ -117,7 +111,10 @@ describe('ClockSkewToleranceAuditor', () => {
     const now = 1_700_000_000_000;
     const fetchImpl = vi.fn(async () => {
       return new Response(
-        JSON.stringify({ transaction: challengeXdr(1_700_000_000, 1_700_000_300), network_passphrase: PASSPHRASE }),
+        JSON.stringify({
+          transaction: challengeXdr(1_700_000_000, 1_700_000_300),
+          network_passphrase: PASSPHRASE,
+        }),
         { status: 200, headers: { date: new Date(now).toUTCString() } },
       );
     });
@@ -147,7 +144,9 @@ describe('ClockSkewToleranceAuditor', () => {
     const report = await auditor.audit({ domain: 'anchor.example' });
     expect(report.ok).toBe(false);
     expect(report.serverOffsetSeconds).toBeCloseTo(45, 0);
-    expect(report.findings.some((f) => f.rule === CLOCK_SKEW_RULES.drift && f.severity === 'error')).toBe(true);
+    expect(
+      report.findings.some((f) => f.rule === CLOCK_SKEW_RULES.drift && f.severity === 'error'),
+    ).toBe(true);
     expect(report.findings.some((f) => f.rule === CLOCK_SKEW_RULES.shortWindow)).toBe(true);
   });
 
@@ -254,7 +253,14 @@ describe('runClockSkewCli', () => {
       err.push(String(chunk));
       return true;
     });
-    return { out, err, restore: () => { outSpy.mockRestore(); errSpy.mockRestore(); } };
+    return {
+      out,
+      err,
+      restore: () => {
+        outSpy.mockRestore();
+        errSpy.mockRestore();
+      },
+    };
   }
 
   it('requires --domain and rejects bad arguments', async () => {

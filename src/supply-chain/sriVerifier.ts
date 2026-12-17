@@ -67,7 +67,10 @@ export function parseIntegrity(value: string): IntegrityToken[] {
     if (dash <= 0) continue;
     const algorithm = part.slice(0, dash).toLowerCase();
     const digest = part.slice(dash + 1);
-    if ((algorithm === 'sha256' || algorithm === 'sha384' || algorithm === 'sha512') && digest !== '') {
+    if (
+      (algorithm === 'sha256' || algorithm === 'sha384' || algorithm === 'sha512') &&
+      digest !== ''
+    ) {
       tokens.push({ algorithm, digest });
     }
   }
@@ -108,10 +111,7 @@ export function verifySriIntegrity(
 }
 
 function attrOf(attrs: string, name: string): string | null {
-  const pattern = new RegExp(
-    `(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`,
-    'i',
-  );
+  const pattern = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i');
   const match = pattern.exec(attrs);
   if (match === null) return null;
   return match[1] ?? match[2] ?? match[3] ?? null;
@@ -127,7 +127,7 @@ interface ParsedAttributes {
 
 function parseAttributes(tagText: string): ParsedAttributes {
   const crossorigin = /\bcrossorigin\b/i.test(tagText)
-    ? attrOf(tagText, 'crossorigin') ?? ''
+    ? (attrOf(tagText, 'crossorigin') ?? '')
     : null;
   return {
     src: attrOf(tagText, 'src'),
@@ -157,11 +157,7 @@ export class SriIntegrityVerifier {
       return assets;
     }
 
-    const addAsset = (
-      tag: 'script' | 'link',
-      attrs: ParsedAttributes,
-      rawUrl: string,
-    ): void => {
+    const addAsset = (tag: 'script' | 'link', attrs: ParsedAttributes, rawUrl: string): void => {
       let resolved: URL;
       try {
         resolved = new URL(rawUrl, baseUrl);
@@ -169,7 +165,8 @@ export class SriIntegrityVerifier {
         return;
       }
       if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return;
-      const integrity = attrs.integrity !== null && attrs.integrity.trim() !== '' ? attrs.integrity.trim() : null;
+      const integrity =
+        attrs.integrity !== null && attrs.integrity.trim() !== '' ? attrs.integrity.trim() : null;
       assets.push({
         tag,
         url: resolved.toString(),
@@ -225,7 +222,9 @@ export class SriIntegrityVerifier {
             url: asset.url,
             message: `Cross-origin ${asset.tag} "${asset.url}" uses weak sha256 instead of sha384 or sha512`,
             suggestion: 'Use sha384 or sha512 for Subresource Integrity hashes.',
-            ...(snippet !== undefined ? { snippet: this.buildSnippet(content as string | Buffer, 'sha512') } : {}),
+            ...(snippet !== undefined
+              ? { snippet: this.buildSnippet(content as string | Buffer, 'sha512') }
+              : {}),
           });
         }
       }

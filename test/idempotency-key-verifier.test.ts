@@ -7,11 +7,7 @@ import {
   runIdempotencyCli,
 } from '../src/resilience/idempotencyKeyVerifier.js';
 
-function jsonResponse(
-  body: unknown,
-  status = 200,
-  headers: Record<string, string> = {},
-): Response {
+function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'content-type': 'application/json', ...headers },
@@ -58,11 +54,10 @@ describe('IdempotencyKeyVerifier', () => {
     const fetchImpl = queued([
       () => jsonResponse({ id: 'tx-1' }, 201, { 'idempotency-key': KEY1 }),
       () =>
-        jsonResponse(
-          { id: 'tx-1' },
-          200,
-          { 'idempotency-key': KEY1, 'idempotent-replayed': 'true' },
-        ),
+        jsonResponse({ id: 'tx-1' }, 200, {
+          'idempotency-key': KEY1,
+          'idempotent-replayed': 'true',
+        }),
       () => jsonResponse({ error: 'conflict' }, 409),
       () => jsonResponse({ id: 'tx-2' }, 200, { 'idempotency-key': KEY2 }),
       () => jsonResponse({ error: 'conflict' }, 409),
@@ -83,11 +78,10 @@ describe('IdempotencyKeyVerifier', () => {
     const fetchImpl = queued([
       () => jsonResponse({ transaction_id: 'tx-1' }, 201, { 'idempotency-key': KEY1 }),
       () =>
-        jsonResponse(
-          { transaction_id: 'tx-2' },
-          201,
-          { 'idempotency-key': KEY1, 'idempotent-replayed': 'true' },
-        ),
+        jsonResponse({ transaction_id: 'tx-2' }, 201, {
+          'idempotency-key': KEY1,
+          'idempotent-replayed': 'true',
+        }),
       () => jsonResponse({}, 409),
       () => jsonResponse({ id: 'tx-3' }, 200, { 'idempotency-key': KEY2 }),
       () => jsonResponse({}, 409),
@@ -106,11 +100,10 @@ describe('IdempotencyKeyVerifier', () => {
     const fetchImpl = queued([
       () => jsonResponse({ id: 'tx-1' }, 201, { 'idempotency-key': KEY1 }),
       () =>
-        jsonResponse(
-          { id: 'tx-1' },
-          200,
-          { 'idempotency-key': KEY1, 'idempotent-replayed': 'true' },
-        ),
+        jsonResponse({ id: 'tx-1' }, 200, {
+          'idempotency-key': KEY1,
+          'idempotent-replayed': 'true',
+        }),
       () => jsonResponse({ id: 'tx-1' }, 200),
       () => jsonResponse({ id: 'tx-2' }, 200, { 'idempotency-key': KEY2 }),
       () => jsonResponse({}, 409),
@@ -129,11 +122,10 @@ describe('IdempotencyKeyVerifier', () => {
     const fetchImpl = queued([
       () => jsonResponse({ id: 'tx-1' }, 201, { 'idempotency-key': KEY1 }),
       () =>
-        jsonResponse(
-          { id: 'tx-1' },
-          200,
-          { 'idempotency-key': KEY1, 'idempotent-replayed': 'true' },
-        ),
+        jsonResponse({ id: 'tx-1' }, 200, {
+          'idempotency-key': KEY1,
+          'idempotent-replayed': 'true',
+        }),
       () => jsonResponse({}, 422),
       () => jsonResponse({ id: 'tx-2' }, 200, { 'idempotency-key': KEY2 }),
       () => jsonResponse({ id: 'tx-3' }, 200, { 'idempotency-key': KEY2 }),
@@ -193,8 +185,7 @@ describe('IdempotencyKeyVerifier', () => {
     expect(r1.checks[0]?.rule).toBe(IDEMPOTENCY_RULES.unreachable);
 
     let call = 0;
-    const failAt =
-      (failOn: number): typeof fetch =>
+    const failAt = (failOn: number): typeof fetch =>
       (async () => {
         call += 1;
         if (call === failOn) throw new Error('stage failed');
@@ -219,7 +210,9 @@ describe('IdempotencyKeyVerifier', () => {
       keyGenerator: () => KEY1,
     });
     const r3 = await mismatchFail.verify(url);
-    expect(r3.findings.some((f) => f.message.includes('Payload mismatch request failed'))).toBe(true);
+    expect(r3.findings.some((f) => f.message.includes('Payload mismatch request failed'))).toBe(
+      true,
+    );
 
     call = 0;
     const concurrentFail = new IdempotencyKeyVerifier({
@@ -264,7 +257,14 @@ describe('runIdempotencyCli', () => {
       err.push(String(chunk));
       return true;
     });
-    return { out, err, restore: () => { outSpy.mockRestore(); errSpy.mockRestore(); } };
+    return {
+      out,
+      err,
+      restore: () => {
+        outSpy.mockRestore();
+        errSpy.mockRestore();
+      },
+    };
   }
 
   it('validates arguments', async () => {
@@ -291,11 +291,10 @@ describe('runIdempotencyCli', () => {
     const fetchImpl = queued([
       () => jsonResponse({ id: 'tx-1' }, 201, { 'idempotency-key': KEY1 }),
       () =>
-        jsonResponse(
-          { id: 'tx-1' },
-          200,
-          { 'idempotency-key': KEY1, 'idempotent-replayed': 'true' },
-        ),
+        jsonResponse({ id: 'tx-1' }, 200, {
+          'idempotency-key': KEY1,
+          'idempotent-replayed': 'true',
+        }),
       () => jsonResponse({}, 409),
       () => jsonResponse({ id: 'tx-2' }, 200, { 'idempotency-key': KEY2 }),
       () => jsonResponse({}, 409),
@@ -316,11 +315,10 @@ describe('runIdempotencyCli', () => {
       const secondFetch = queued([
         () => jsonResponse({ id: 'tx-1' }, 201, { 'idempotency-key': KEY1 }),
         () =>
-          jsonResponse(
-            { id: 'tx-1' },
-            200,
-            { 'idempotency-key': KEY1, 'idempotent-replayed': 'true' },
-          ),
+          jsonResponse({ id: 'tx-1' }, 200, {
+            'idempotency-key': KEY1,
+            'idempotent-replayed': 'true',
+          }),
         () => jsonResponse({}, 409),
         () => jsonResponse({ id: 'tx-2' }, 200, { 'idempotency-key': KEY2 }),
         () => jsonResponse({}, 409),
@@ -365,16 +363,13 @@ describe('runIdempotencyCli', () => {
         () => jsonResponse({}, 409),
       ]);
       expect(
-        await runIdempotencyCli(
-          ['--url', 'https://sandbox.example/tx', '--sandbox'],
-          {
-            fetchImpl: sandboxFetch,
-            keyGenerator: (() => {
-              const list = [KEY1, KEY2];
-              return () => list.shift() as string;
-            })(),
-          },
-        ),
+        await runIdempotencyCli(['--url', 'https://sandbox.example/tx', '--sandbox'], {
+          fetchImpl: sandboxFetch,
+          keyGenerator: (() => {
+            const list = [KEY1, KEY2];
+            return () => list.shift() as string;
+          })(),
+        }),
       ).toBe(1);
       expect(io.out.join('')).toContain('[error]');
     } finally {

@@ -11,10 +11,7 @@ import {
 
 const tempDirs: string[] = [];
 
-function project(
-  pkg: unknown,
-  lock: unknown,
-): string {
+function project(pkg: unknown, lock: unknown): string {
   const dir = mkdtempSync(join(tmpdir(), 'sbom-test-'));
   tempDirs.push(dir);
   writeFileSync(join(dir, 'package.json'), typeof pkg === 'string' ? pkg : JSON.stringify(pkg));
@@ -153,8 +150,12 @@ describe('SbomGenerator', () => {
     expect(components.find((c) => c.name === 'real-name')?.path).toBe('node_modules/alias');
 
     const findings = generator.audit(manifest, components);
-    expect(findings.some((f) => f.rule === SBOM_RULES.unpinnedVersion && f.component === 'a')).toBe(true);
-    expect(findings.some((f) => f.rule === SBOM_RULES.unpinnedVersion && f.component === 'a')).toBe(true);
+    expect(findings.some((f) => f.rule === SBOM_RULES.unpinnedVersion && f.component === 'a')).toBe(
+      true,
+    );
+    expect(findings.some((f) => f.rule === SBOM_RULES.unpinnedVersion && f.component === 'a')).toBe(
+      true,
+    );
     expect(findings.some((f) => f.message.includes('missing version'))).toBe(true);
     expect(findings.some((f) => f.message.includes('no SHA-512 integrity'))).toBe(true);
   });
@@ -240,7 +241,9 @@ describe('SbomGenerator', () => {
     const dep = packages.find((p) => p.name === 'dep');
     expect(dep.downloadLocation).toContain('registry.npmjs.org');
     expect(dep.licenseDeclared).toBe('MIT');
-    expect(dep.checksums).toEqual([{ algorithm: 'SHA512', checksumValue: Buffer.from('abc').toString('hex') }]);
+    expect(dep.checksums).toEqual([
+      { algorithm: 'SHA512', checksumValue: Buffer.from('abc').toString('hex') },
+    ]);
     expect(dep.externalRefs[0].referenceLocator).toBe('pkg:npm/dep@1.0.5');
     const nested = packages.find((p) => p.name === 'nested');
     expect(nested.licenseDeclared).toBe('Apache-2.0');
@@ -330,17 +333,27 @@ describe('runGenerateSbomCli', () => {
       err.push(String(chunk));
       return true;
     });
-    return { out, err, restore: () => { outSpy.mockRestore(); errSpy.mockRestore(); } };
+    return {
+      out,
+      err,
+      restore: () => {
+        outSpy.mockRestore();
+        errSpy.mockRestore();
+      },
+    };
   }
 
   it('prints a CycloneDX SBOM to stdout and writes to --out', () => {
-    const dir = project({ name: 'demo', version: '1.0.0' }, {
-      lockfileVersion: 3,
-      packages: {
-        '': { name: 'demo', version: '1.0.0' },
-        'node_modules/a': { version: '1.0.0', integrity: sha512Integrity },
+    const dir = project(
+      { name: 'demo', version: '1.0.0' },
+      {
+        lockfileVersion: 3,
+        packages: {
+          '': { name: 'demo', version: '1.0.0' },
+          'node_modules/a': { version: '1.0.0', integrity: sha512Integrity },
+        },
       },
-    });
+    );
     const io = capture();
     try {
       expect(runGenerateSbomCli(['--format', 'cyclonedx', '--dir', dir])).toBe(0);
@@ -348,9 +361,7 @@ describe('runGenerateSbomCli', () => {
       expect(bom.bomFormat).toBe('CycloneDX');
 
       const outFile = join(dir, 'sbom.json');
-      expect(
-        runGenerateSbomCli(['-f', 'spdx', '-o', outFile, '--dir', dir]),
-      ).toBe(0);
+      expect(runGenerateSbomCli(['-f', 'spdx', '-o', outFile, '--dir', dir])).toBe(0);
       expect(JSON.parse(readFileSync(outFile, 'utf8')).spdxVersion).toBe('SPDX-2.3');
       expect(io.out.join('')).toContain('Wrote spdx SBOM');
 

@@ -109,9 +109,7 @@ function idOf(response: ParsedResponse): string | null {
     response.body.transaction_id ??
     response.body.transfer_id ??
     response.body.withdrawal_id;
-  return typeof candidate === 'string' || typeof candidate === 'number'
-    ? String(candidate)
-    : null;
+  return typeof candidate === 'string' || typeof candidate === 'number' ? String(candidate) : null;
 }
 
 export class IdempotencyKeyVerifier {

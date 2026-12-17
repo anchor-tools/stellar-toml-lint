@@ -24,7 +24,8 @@ function assetResponse(body: string, status = 200): Response {
 
 function fetchMap(map: Record<string, () => Response | Promise<Response>>): typeof fetch {
   return vi.fn(async (input: string | URL | Request) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const url =
+      typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     const handler = map[url];
     if (handler === undefined) return assetResponse('missing', 404);
     return handler();
@@ -82,9 +83,13 @@ describe('SriIntegrityVerifier', () => {
       'https://anchor.example/local.css',
       'https://cdn.example/theme.css',
     ]);
-    expect(assets.find((a) => a.url === 'https://cdn.example/app.js')?.integrity).toBe(sri('app', 'sha384'));
+    expect(assets.find((a) => a.url === 'https://cdn.example/app.js')?.integrity).toBe(
+      sri('app', 'sha384'),
+    );
     expect(assets.find((a) => a.url === 'https://cdn.example/app.js')?.crossOrigin).toBe(true);
-    expect(assets.find((a) => a.url === 'https://anchor.example/local.css')?.crossOrigin).toBe(false);
+    expect(assets.find((a) => a.url === 'https://anchor.example/local.css')?.crossOrigin).toBe(
+      false,
+    );
     expect(assets.find((a) => a.url === 'https://anchor.example/local.css')?.integrity).toBeNull();
     expect(verifier.parseHtml('<script src="x"></script>', 'not-a-url')).toEqual([]);
   });
@@ -137,7 +142,10 @@ describe('SriIntegrityVerifier', () => {
       },
       'a',
     );
-    expect(weak.map((f) => f.rule)).toEqual([SRI_RULES.weakAlgorithm, SRI_RULES.missingCrossorigin]);
+    expect(weak.map((f) => f.rule)).toEqual([
+      SRI_RULES.weakAlgorithm,
+      SRI_RULES.missingCrossorigin,
+    ]);
     expect(weak[0]?.snippet).toContain('integrity="sha512-');
     expect(weak[1]?.snippet).toContain('crossorigin="anonymous"');
   });
@@ -177,7 +185,9 @@ describe('SriIntegrityVerifier', () => {
     expect(findings).toHaveLength(1);
     expect(findings[0]?.rule).toBe(SRI_RULES.mismatch);
     expect(findings[0]?.severity).toBe('error');
-    expect(findings[0]?.snippet).toBe(`integrity="${sri('evil', 'sha384')}" crossorigin="anonymous"`);
+    expect(findings[0]?.snippet).toBe(
+      `integrity="${sri('evil', 'sha384')}" crossorigin="anonymous"`,
+    );
   });
 
   it('ignores same-origin tags without integrity and unknown algorithms', () => {
@@ -270,7 +280,14 @@ describe('runSriCli', () => {
       err.push(String(chunk));
       return true;
     });
-    return { out, err, restore: () => { outSpy.mockRestore(); errSpy.mockRestore(); } };
+    return {
+      out,
+      err,
+      restore: () => {
+        outSpy.mockRestore();
+        errSpy.mockRestore();
+      },
+    };
   }
 
   it('validates arguments and supports --help', async () => {

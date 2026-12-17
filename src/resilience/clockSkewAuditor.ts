@@ -255,7 +255,8 @@ export class ClockSkewToleranceAuditor {
         rule: CLOCK_SKEW_RULES.jwtFuture,
         severity: 'warning',
         message: `JWT nbf is ${(claims.nbf - referenceTimeSeconds).toFixed(1)}s in the future`,
-        suggestion: 'Issue nbf at or before the current server time to avoid strict-client rejections.',
+        suggestion:
+          'Issue nbf at or before the current server time to avoid strict-client rejections.',
       });
     }
     if (claims.exp !== undefined && claims.exp < referenceTimeSeconds) {
@@ -266,11 +267,7 @@ export class ClockSkewToleranceAuditor {
         suggestion: 'Issue tokens with an expiration time after the current server time.',
       });
     }
-    if (
-      claims.exp !== undefined &&
-      claims.nbf !== undefined &&
-      claims.exp <= claims.nbf
-    ) {
+    if (claims.exp !== undefined && claims.nbf !== undefined && claims.exp <= claims.nbf) {
       findings.push({
         rule: CLOCK_SKEW_RULES.jwtFuture,
         severity: 'warning',
@@ -361,8 +358,7 @@ export class ClockSkewToleranceAuditor {
       }
     }
 
-    const serverOffsetSeconds =
-      dateHeaderOffsetSeconds ?? challengeOffsetSeconds;
+    const serverOffsetSeconds = dateHeaderOffsetSeconds ?? challengeOffsetSeconds;
 
     if (serverOffsetSeconds !== null) {
       findings.push(...this.checkClockDrift(serverOffsetSeconds));
@@ -448,9 +444,7 @@ export async function runClockSkewCli(
     process.stdout.write(JSON.stringify(report, null, 2) + '\n');
   } else {
     const offset =
-      report.serverOffsetSeconds === null
-        ? 'unknown'
-        : `${report.serverOffsetSeconds.toFixed(1)}s`;
+      report.serverOffsetSeconds === null ? 'unknown' : `${report.serverOffsetSeconds.toFixed(1)}s`;
     const lines = [
       `Clock-skew audit for ${report.domain}`,
       `  Server clock offset: ${offset}`,
