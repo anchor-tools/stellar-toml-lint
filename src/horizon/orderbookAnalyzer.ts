@@ -6,6 +6,12 @@
  */
 import { Networks } from '@stellar/stellar-base';
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end--;
+  return value.slice(0, end);
+}
+
 const SCALE_DECIMALS = 14;
 const SCALE = 10n ** 14n;
 const BPS_SCALE = 10000n;
@@ -198,7 +204,7 @@ function currenciesOf(doc: Record<string, unknown>): Record<string, unknown>[] {
 
 function defaultHorizonUrl(doc: Record<string, unknown>): string {
   if (typeof doc.HORIZON_URL === 'string' && doc.HORIZON_URL.trim() !== '') {
-    return doc.HORIZON_URL.replace(/\/+$/, '');
+    return stripTrailingSlashes(doc.HORIZON_URL);
   }
   return doc.NETWORK_PASSPHRASE === Networks.TESTNET
     ? 'https://horizon-testnet.stellar.org'
@@ -430,7 +436,10 @@ export class OrderbookLiquidityAnalyzer {
   ): Promise<OrderbookAuditReport> {
     const opts = { ...this.defaults, ...options };
     const quote = resolveQuote(opts.quote, doc);
-    const horizonUrl = opts.horizonUrl?.replace(/\/+$/, '') ?? defaultHorizonUrl(doc);
+    const horizonUrl =
+      opts.horizonUrl === undefined
+        ? defaultHorizonUrl(doc)
+        : stripTrailingSlashes(opts.horizonUrl);
     const fetchImpl = opts.fetchImpl ?? fetch;
     const assets: AssetLiquidityReport[] = [];
     const findings: OrderbookFinding[] = [];

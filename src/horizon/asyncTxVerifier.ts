@@ -5,6 +5,12 @@
  */
 import { xdr } from '@stellar/stellar-base';
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end--;
+  return value.slice(0, end);
+}
+
 export type AsyncSubmissionStatus = 'PENDING' | 'DUPLICATE' | 'TRY_AGAIN_LATER' | 'ERROR';
 
 export interface AsyncSubmissionResponse {
@@ -127,7 +133,7 @@ export class AsyncTxSubmissionVerifier {
     horizonUrl: string,
     fetchImpl: typeof fetch = fetch,
   ): Promise<HorizonAsyncSupport> {
-    const rootUrl = horizonUrl.replace(/\/+$/, '');
+    const rootUrl = stripTrailingSlashes(horizonUrl);
     let response: Response;
     try {
       response = await fetchImpl(rootUrl);
@@ -301,7 +307,7 @@ export class AsyncTxSubmissionVerifier {
     decision: SubmissionDecision;
   }> {
     const fetchImpl = options.fetchImpl ?? fetch;
-    const url = `${horizonUrl.replace(/\/+$/, '')}/transactions_async`;
+    const url = `${stripTrailingSlashes(horizonUrl)}/transactions_async`;
     const body = new URLSearchParams({ tx: transactionXdr });
     const httpResponse = await fetchImpl(url, {
       method: 'POST',
@@ -346,7 +352,7 @@ export class AsyncTxSubmissionVerifier {
     const interval = options.pollIntervalMs ?? 1000;
     const maxPolls = options.maxPolls ?? 10;
     const maxTime = options.maxTime === undefined ? undefined : Number(options.maxTime);
-    const url = `${options.horizonUrl.replace(/\/+$/, '')}/transactions/${encodeURIComponent(hash)}`;
+    const url = `${stripTrailingSlashes(options.horizonUrl)}/transactions/${encodeURIComponent(hash)}`;
 
     for (let polls = 1; polls <= maxPolls; polls++) {
       if (maxTime !== undefined && now() >= maxTime) {

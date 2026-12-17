@@ -7,6 +7,18 @@
  */
 import { parse } from 'smol-toml';
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end--;
+  return value.slice(0, end);
+}
+
+function trimTrailingUrlPunctuation(value: string): string {
+  let end = value.length;
+  while (end > 0 && '),.;'.includes(value[end - 1] ?? '')) end--;
+  return value.slice(0, end);
+}
+
 const PUBLIC_PASSPHRASE = 'Public Global Stellar Network ; September 2015';
 const SECRET_KEY_PATTERN =
   /^([ \t]*(?:NODE_SEED|SECRET_KEY)[ \t]*=[ \t]*)("[^"]*"|'[^']*'|[^\s#]+)/gm;
@@ -162,12 +174,10 @@ function extractUrls(value: string | undefined): string[] {
   const matches = value.match(/https?:\/\/[^\s"'`]+/g) ?? [];
   return [
     ...new Set(
-      matches.map((url) =>
-        url
-          .replace(/[),.;]+$/, '')
-          .replace(/\{0\}$/, '')
-          .replace(/\/+$/, ''),
-      ),
+      matches.map((url) => {
+        const withoutPunctuation = trimTrailingUrlPunctuation(url).replace(/\{0\}$/, '');
+        return stripTrailingSlashes(withoutPunctuation);
+      }),
     ),
   ];
 }
@@ -281,10 +291,7 @@ function hasQuorumSet(doc: Record<string, unknown>): boolean {
 
 function hostIdentity(host: string | undefined): string | undefined {
   if (!host) return undefined;
-  return host
-    .replace(/^https?:\/\//, '')
-    .replace(/\/+$/, '')
-    .toLowerCase();
+  return stripTrailingSlashes(host.replace(/^https?:\/\//, '')).toLowerCase();
 }
 
 function diffLines(expected: Record<string, unknown>, actual: Record<string, unknown>): string {

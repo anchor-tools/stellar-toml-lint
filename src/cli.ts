@@ -3930,6 +3930,9 @@ async function ciScorecardCommand(args: string[]): Promise<number> {
 }
 
 async function main(argv: string[]): Promise<number> {
+  if (argv[0] !== undefined && AUDIT_COMMANDS.has(argv[0])) {
+    return runAuditCommand(argv);
+  }
   // `--bundle-offline <out>` is the flag form of `bundle create --out <out>`.
   if (argv[0] === '--bundle-offline') argv = ['bundle', 'create', '--out', ...argv.slice(1)];
   if (argv[0] !== undefined && SUBCOMMANDS.has(argv[0])) {
