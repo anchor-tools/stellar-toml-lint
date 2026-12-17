@@ -1825,3 +1825,35 @@ export type {
   TokenReport,
   TrustGrant,
 } from './supply-chain/oidcWorkloadValidator.js';
+export {
+  TomlTimelineForensics,
+  formatTimelineMarkdown,
+  formatTimelineTable,
+} from './analytics/timelineForensics.js';
+export type {
+  ForensicEvent,
+  ForensicEventSeverity,
+  ForensicEventType,
+  GitTimelineOptions,
+  RevisionSnapshot,
+  SemanticDiffEntry,
+  TimelineEntry,
+  TimelineForensicsReport,
+  TimelineFormat,
+} from './analytics/timelineForensics.js';
+export {
+  DifferentialPrivacyAggregator,
+  PrivacyBudgetExhaustedError,
+  clampValue,
+  formatPrivateReportText,
+} from './analytics/differentialPrivacy.js';
+export type {
+  AnchorTelemetryRecord,
+  BatchAggregationOptions,
+  DifferentialPrivacyOptions,
+  NoiseMechanism,
+  PrivacyBudgetStatus,
+  PrivateEcosystemReport,
+  PrivateQueryResult,
+  QueryBudgetEntry,
+} from './analytics/differentialPrivacy.js';
