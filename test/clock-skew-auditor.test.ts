@@ -317,6 +317,32 @@ describe('runClockSkewCli', () => {
           now: () => reference,
         }),
       ).toBe(1);
+
+      expect(
+        await runClockSkewCli(['-d', 'anchor.example'], {
+          fetchImpl: (async () => {
+            throw new Error('offline');
+          }) as unknown as typeof fetch,
+          now: () => reference,
+        }),
+      ).toBe(1);
+      expect(io.out.join('')).toContain('Server clock offset: unknown');
+
+      const cleanFetch = async () =>
+        new Response(
+          JSON.stringify({
+            transaction: challengeXdr(reference / 1000, reference / 1000 + 300),
+            network_passphrase: PASSPHRASE,
+          }),
+          { status: 200, headers: { date: new Date(reference).toUTCString() } },
+        );
+      expect(
+        await runClockSkewCli(['-d', 'anchor.example'], {
+          fetchImpl: cleanFetch,
+          now: () => reference,
+        }),
+      ).toBe(0);
+      expect(io.out.join('')).toContain('No clock-skew issues found.');
     } finally {
       io.restore();
     }

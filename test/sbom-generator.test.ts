@@ -134,6 +134,11 @@ describe('SbomGenerator', () => {
             integrity: 'sha1-deadbeef',
             resolved: 'https://registry.npmjs.org/bad-integrity/-/bad-integrity-1.0.0.tgz',
           },
+          'node_modules/alias': {
+            name: 'real-name',
+            version: '1.0.0',
+            integrity: sha512Integrity,
+          },
         },
       },
     );
@@ -145,6 +150,7 @@ describe('SbomGenerator', () => {
     expect(components.find((c) => c.name === 'a')?.version).toBe('');
     expect(components.find((c) => c.name === 'b')?.dev).toBe(true);
     expect(components.find((c) => c.name === 'bad-integrity')?.sha512Hex).toBeNull();
+    expect(components.find((c) => c.name === 'real-name')?.path).toBe('node_modules/alias');
 
     const findings = generator.audit(manifest, components);
     expect(findings.some((f) => f.rule === SBOM_RULES.unpinnedVersion && f.component === 'a')).toBe(true);
@@ -347,6 +353,19 @@ describe('runGenerateSbomCli', () => {
       ).toBe(0);
       expect(JSON.parse(readFileSync(outFile, 'utf8')).spdxVersion).toBe('SPDX-2.3');
       expect(io.out.join('')).toContain('Wrote spdx SBOM');
+
+      const warnDir = project(
+        { name: 'warn', version: '1.0.0' },
+        {
+          lockfileVersion: 3,
+          packages: {
+            '': { name: 'warn', version: '1.0.0' },
+            'node_modules/nohash': { version: '1.0.0' },
+          },
+        },
+      );
+      expect(runGenerateSbomCli(['--format', 'cyclonedx', '--dir', warnDir])).toBe(0);
+      expect(io.err.join('')).toContain('sbom-missing-integrity');
     } finally {
       io.restore();
     }

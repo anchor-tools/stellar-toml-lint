@@ -356,6 +356,27 @@ describe('runIdempotencyCli', () => {
         }),
       ).toBe(2);
       expect(io.err.join('')).toContain('--sandbox');
+
+      const sandboxFetch = queued([
+        () => jsonResponse({ id: 'tx-1' }, 201, { 'idempotency-key': KEY1 }),
+        () => jsonResponse({ id: 'tx-2' }, 201, { 'idempotency-key': KEY1 }),
+        () => jsonResponse({}, 409),
+        () => jsonResponse({ id: 'tx-3' }, 200, { 'idempotency-key': KEY2 }),
+        () => jsonResponse({}, 409),
+      ]);
+      expect(
+        await runIdempotencyCli(
+          ['--url', 'https://sandbox.example/tx', '--sandbox'],
+          {
+            fetchImpl: sandboxFetch,
+            keyGenerator: (() => {
+              const list = [KEY1, KEY2];
+              return () => list.shift() as string;
+            })(),
+          },
+        ),
+      ).toBe(1);
+      expect(io.out.join('')).toContain('[error]');
     } finally {
       io.restore();
     }

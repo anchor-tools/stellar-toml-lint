@@ -114,11 +114,7 @@ function sha512HexFromIntegrity(integrity: string | null): string | null {
   if (token === undefined) return null;
   const base64 = token.slice('sha512-'.length);
   if (base64 === '') return null;
-  try {
-    return Buffer.from(base64, 'base64').toString('hex');
-  } catch {
-    return null;
-  }
+  return Buffer.from(base64, 'base64').toString('hex');
 }
 
 function nameFromPath(path: string): string {
