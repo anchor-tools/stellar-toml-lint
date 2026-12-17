@@ -1,0 +1,37 @@
+{
+  "request": {
+    "source": "VERSION = \"2.7.0\"\nNETWORK_PASSPHRASE = \"Public Global Stellar Network ; September 2015\"\n",
+    "options": {
+      "domain": "example.com",
+      "rules": { "general/version": "off", "currencies/issuer": "warning" },
+      "strict": true
+    }
+  },
+  "result": {
+    "diagnostics": [
+      {
+        "rule": "documentation/org-url-domain",
+        "severity": "error",
+        "category": "documentation",
+        "message": "ORG_URL host does not match the domain the file is served from",
+        "path": "DOCUMENTATION.ORG_URL",
+        "position": { "line": 4, "column": 11 },
+        "helpUri": "https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0001.md#organization-documentation",
+        "suggestion": "Serve the file from the ORG_URL host, or correct ORG_URL.",
+        "fix": { "value": "https://example.com" }
+      },
+      {
+        "rule": "file/unknown-key",
+        "severity": "info",
+        "category": "file",
+        "message": "Unrecognised top-level key COLOUR"
+      }
+    ],
+    "ok": false,
+    "counts": { "error": 1, "warning": 0, "info": 1 },
+    "parsed": {
+      "VERSION": "2.7.0",
+      "NETWORK_PASSPHRASE": "Public Global Stellar Network ; September 2015"
+    }
+  }
+}
