@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "stellar-toml-lint"
+version = "0.1.0"
+description = "Offline SEP-1 linter for stellar.toml, running the stellar-toml-lint WebAssembly module in-process via Wasmtime."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "anchor-tools", email = "anchortools23@gmail.com" }]
+keywords = ["stellar", "sep-1", "stellar.toml", "anchor", "linter", "wasm", "wasi"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Software Development :: Quality Assurance",
+  "Typing :: Typed",
+]
+dependencies = ["wasmtime>=20"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://github.com/anchor-tools/stellar-toml-lint"
+Repository = "https://github.com/anchor-tools/stellar-toml-lint"
+Issues = "https://github.com/anchor-tools/stellar-toml-lint/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["stellar_toml_lint"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

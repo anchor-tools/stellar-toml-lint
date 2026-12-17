@@ -23,6 +23,7 @@ import {
   resolveSandboxNetwork,
 } from './horizon/friendbotSandbox.js';
 import { LedgerHashChainVerifier } from './horizon/ledgerHashChainVerifier.js';
+import { BunCompatibilityVerifier, renderBunReport } from './runtime/bunVerifier.js';
 import {
   RpcFeeVersionMatrixTester,
   renderFeeVersionJson,
@@ -428,6 +429,9 @@ USAGE
   stellar-toml-lint audit-wasm-simd --file <path.wasm> [--json]
                                          Audit a WASM binary for SIMD opcodes and
                                          unbounded memory growth
+  stellar-toml-lint audit-bun-compat [--root <dir>] [--json] [--strict]
+                                         Audit package exports and Node built-in usage
+                                         against Bun's runtime compatibility matrix
   stellar-toml-lint verify-por-feed --domain <domain>
                                          Check Chainlink Proof of Reserve feeds
   stellar-toml-lint verify-solana-bridge --domain <domain>
@@ -1528,6 +1532,68 @@ async function auditWasmSimd(args: string[]): Promise<number> {
     const report = auditWasmBinary(bytes, { file });
     process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : renderSimdReport(report));
     return report.findings.some((finding) => finding.severity === 'error') ? 1 : 0;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+const BUN_AUDIT_EXTENSIONS = ['.ts', '.mts', '.js', '.mjs'];
+
+/** Source files under `dir`, skipping declarations, tests and dependencies. */
+async function collectBunAuditSources(dir: string): Promise<{ path: string; source: string }[]> {
+  const files: { path: string; source: string }[] = [];
+  const entries = await readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) {
+        files.push(...(await collectBunAuditSources(path)));
+      }
+    } else if (
+      BUN_AUDIT_EXTENSIONS.some((extension) => entry.name.endsWith(extension)) &&
+      !entry.name.endsWith('.d.ts') &&
+      !/\.test\.[cm]?[jt]s$/.test(entry.name)
+    ) {
+      files.push({ path, source: await readFile(path, 'utf8') });
+    }
+  }
+  return files;
+}
+
+/** `stellar-toml-lint audit-bun-compat [--root <dir>] [--json] [--strict]` */
+async function auditBunCompatCommand(args: string[]): Promise<number> {
+  let root = '.';
+  let json = false;
+  let strict = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '--root') root = requireValue(args, ++i, arg);
+    else if (arg === '--json') json = true;
+    else if (arg === '--strict') strict = true;
+    else {
+      process.stderr.write(
+        `Unknown option ${arg} for audit-bun-compat\nUsage: stellar-toml-lint audit-bun-compat [--root <dir>] [--json] [--strict]\n`,
+      );
+      return 2;
+    }
+  }
+
+  try {
+    const base = resolve(root);
+    const packageJson = JSON.parse(await readFile(join(base, 'package.json'), 'utf8')) as unknown;
+    // Audit the sources when they ship, otherwise the built output Bun will run.
+    const sourceDir = (await stat(join(base, 'src')).catch(() => undefined))?.isDirectory()
+      ? join(base, 'src')
+      : join(base, 'dist');
+    const files = (await collectBunAuditSources(sourceDir)).map((file) => ({
+      ...file,
+      path: file.path.slice(base.length + 1).replace(/\\/g, '/'),
+    }));
+    const report = new BunCompatibilityVerifier({ strict }).verify({ packageJson, files });
+    process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : renderBunReport(report));
+    return report.ok ? 0 : 1;
   } catch (error) {
     process.stderr.write(`${message(error)}\n`);
     return 2;
@@ -3902,6 +3968,7 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'score-diversity') return scoreDiversityCommand(argv.slice(1));
   if (argv[0] === 'trace-scp') return traceScpCommand(argv.slice(1));
   if (argv[0] === 'audit-wasm-simd') return auditWasmSimd(argv.slice(1));
+  if (argv[0] === 'audit-bun-compat') return auditBunCompatCommand(argv.slice(1));
   if (argv[0] === 'audit-wasm-memory') return auditWasmMemory(argv.slice(1));
   if (argv[0] === 'auth-tree') return authTreeCommand(argv.slice(1));
   if (argv[0] === 'audit-signature-replay' || argv[0] === '--audit-signature-replay') {
