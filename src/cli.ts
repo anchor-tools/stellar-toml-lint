@@ -838,6 +838,7 @@ HORIZON COMMANDS
                           Compare getFeeStats and getVersionInfo across RPC providers
   stellar-toml-lint watch-effects --domain <domain> [--once]
                           Watch privileged accounts for governance changes
+  stellar-toml-lint audit-rpc-events --rpc-url <url> --contract-id <C...>
   stellar-toml-lint sandbox provision --network testnet|futurenet
                           Fund an ephemeral Friendbot sandbox account
   stellar-toml-lint verify-ledger-chain --file <ledger.xdr.gz>
@@ -847,6 +848,7 @@ HORIZON COMMANDS
 const SUBCOMMANDS = new Set([
   'audit-rpc-feestats',
   'watch-effects',
+  'audit-rpc-events',
   'sandbox',
   'verify-ledger-chain',
 ]);
@@ -5257,6 +5259,27 @@ async function runSubcommand(command: string, argv: string[]): Promise<number> {
       return runAuditRpcFeeStats(argv);
     case 'watch-effects':
       return runWatchEffects(argv);
+    case 'audit-rpc-events': {
+      const { SorobanEventsPaginationVerifier } =
+        await import('./horizon/sorobanEventsVerifier.js');
+      const args = parseSubcommandArgs(argv, [
+        '--rpc-url',
+        '--contract-id',
+        '--start-ledger',
+        '--max-pages',
+      ]);
+      const url = args.values.get('--rpc-url'),
+        id = args.values.get('--contract-id');
+      if (!url || !id) throw new Error('Provide --rpc-url and --contract-id');
+      const start = args.values.get('--start-ledger');
+      const result = await new SorobanEventsPaginationVerifier(url).run(
+        { type: 'contract', contractIds: [id] },
+        start === undefined ? undefined : Number(start),
+        Number(args.values.get('--max-pages') ?? 100),
+      );
+      process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+      return 0;
+    }
     case 'sandbox':
       return runSandbox(argv);
     case 'verify-ledger-chain':
