@@ -840,6 +840,7 @@ HORIZON COMMANDS
                           Watch privileged accounts for governance changes
   stellar-toml-lint sandbox provision --network testnet|futurenet
                           Fund an ephemeral Friendbot sandbox account
+  stellar-toml-lint audit-rpc-parity --urls <u1,u2,u3>
   stellar-toml-lint verify-ledger-chain --file <ledger.xdr.gz>
                           Verify LedgerHeaderHistoryEntry hash-chain continuity
 `;
@@ -848,6 +849,7 @@ const SUBCOMMANDS = new Set([
   'audit-rpc-feestats',
   'watch-effects',
   'sandbox',
+  'audit-rpc-parity',
   'verify-ledger-chain',
 ]);
 
@@ -5259,6 +5261,24 @@ async function runSubcommand(command: string, argv: string[]): Promise<number> {
       return runWatchEffects(argv);
     case 'sandbox':
       return runSandbox(argv);
+    case 'audit-rpc-parity': {
+      const { RpcProviderDivergenceDetector } = await import('./horizon/rpcDivergenceDetector.js');
+      const args = parseSubcommandArgs(argv, ['--urls', '--max-lag', '--timeout-ms']);
+      const urls = args.values
+        .get('--urls')
+        ?.split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (!urls?.length) throw new Error('Provide --urls');
+      const report = await new RpcProviderDivergenceDetector(
+        Number(args.values.get('--timeout-ms') ?? 5000),
+        Number(args.values.get('--max-lag') ?? 3),
+      ).run(urls);
+      console.log(JSON.stringify(report, null, 2));
+      return report.failures.length || report.providers.some((row) => row.diagnostics.length)
+        ? 1
+        : 0;
+    }
     case 'verify-ledger-chain':
       return runVerifyLedgerChain(argv);
     default:
