@@ -2,7 +2,7 @@ import type { Diagnostic, LintResult, Severity } from './types.js';
 import { CWE_BY_RULE, CWE_TAXA } from './spec.js';
 
 export { formatHtml } from './reporters/html.js';
-export { formatUnixErrorformat } from './reporters/unixErrorformat.js';
+export { formatJournald, formatSyslog } from './telemetry/syslogSink.js';
 
 /** Minimal ANSI helpers. Avoids a dependency for what is a dozen escape codes. */
 export function makeColors(enabled: boolean) {

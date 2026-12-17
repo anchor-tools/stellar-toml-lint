@@ -34,7 +34,15 @@ describe('generateCompletion', () => {
 
   it('offers the format choices, including the newer reporters', () => {
     const bash = generateCompletion('bash', allRules);
-    for (const format of ['text', 'json', 'sarif', 'checkstyle', 'markdown']) {
+    for (const format of [
+      'text',
+      'json',
+      'sarif',
+      'checkstyle',
+      'markdown',
+      'syslog',
+      'journald',
+    ]) {
       expect(bash).toContain(format);
     }
   });

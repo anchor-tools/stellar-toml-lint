@@ -30,8 +30,50 @@ export {
   formatHtml,
   formatCheckstyle,
   formatMarkdown,
+  formatSyslog,
+  formatJournald,
 } from './reporters.js';
 export type { TextReporterOptions } from './reporters.js';
+export {
+  DEFAULT_SD_ID,
+  DEFAULT_SYSLOG_APP_NAME,
+  DEFAULT_SYSLOG_MAX_BYTES,
+  StructuredSyslogSink,
+  diagnosticEvent,
+  escapeSdParam,
+  formatHeaderField,
+  formatJournaldRecord,
+  formatRfc5424,
+  formatSyslogTimestamp,
+  octetCountFrame,
+  resolveSyslogFacility,
+  resolveSyslogSeverity,
+  sanitizeControlCharacters,
+  socketCallbackPromise,
+  truncateUtf8,
+  validateSdId,
+  SYSLOG_FACILITIES,
+  SYSLOG_SEVERITY_CODES,
+} from './telemetry/syslogSink.js';
+export type {
+  DiagnosticContext,
+  JournaldFormatOptions,
+  StructuredSyslogSinkOptions,
+  SyslogEvent,
+  SyslogFacilityInput,
+  SyslogFacilityName,
+  SyslogFormatOptions,
+  SyslogSendResult,
+  SyslogSeverityInput,
+  SyslogSeverityName,
+  SyslogTcpSocket,
+  SyslogTcpSocketFactory,
+  SyslogTransportOptions,
+  SyslogTransportProtocol,
+  SyslogUdpSocket,
+  SyslogUdpSocketFactory,
+  Utf8Truncation,
+} from './telemetry/syslogSink.js';
 export { probeTls } from './tls.js';
 export type { TlsProbe } from './tls.js';
 export { createFixtureFetch, fixtureCandidates, MissingFixtureError } from './mock-fixtures.js';
@@ -1666,6 +1708,53 @@ export type {
   SandboxTeardownResult,
 } from './horizon/friendbotSandbox.js';
 
+export { FeeBumpEnvelopeAuditor, auditFeeBumpEnvelope } from './horizon/feeBumpAuditor.js';
+export type {
+  FeeBumpAuditOptions,
+  FeeBumpAuditResult,
+  FeeBumpDecodedEnvelope,
+  FeeBumpFinding,
+  SignatureSummary,
+} from './horizon/feeBumpAuditor.js';
+export {
+  OrderbookLiquidityAnalyzer,
+  analyzeOrderbookSnapshot,
+  auditOrderbook,
+} from './horizon/orderbookAnalyzer.js';
+export type {
+  AssetLiquidityReport,
+  LiquidityHealth,
+  OrderbookAnalyzerOptions,
+  OrderbookAuditReport,
+  OrderbookFinding,
+  OrderbookLevel,
+  OrderbookQuoteAsset,
+  OrderbookSnapshot,
+} from './horizon/orderbookAnalyzer.js';
+export { AsyncTxSubmissionVerifier, MockHorizonAsyncSimulator } from './horizon/asyncTxVerifier.js';
+export type {
+  AsyncSubmissionResponse,
+  AsyncSubmissionStatus,
+  DecodedOperationResult,
+  DecodedTransactionResult,
+  HorizonAsyncSupport,
+  PollOptions,
+  PollOutcome,
+  PollState,
+  SubmissionDecision,
+} from './horizon/asyncTxVerifier.js';
+export {
+  StellarCoreConfigAuditor,
+  auditStellarCoreConfig,
+  redactCoreConfigSecrets,
+} from './horizon/stellarCoreConfigAuditor.js';
+export type {
+  CoreConfigAuditOptions,
+  CoreConfigAuditReport,
+  CoreConfigFinding,
+  CoreConfigParityReport,
+} from './horizon/stellarCoreConfigAuditor.js';
+
 export { LedgerHashChainVerifier, RecordMarkingError } from './horizon/ledgerHashChainVerifier.js';
 export type {
   LedgerChainInput,
@@ -1674,3 +1763,200 @@ export type {
   LedgerChainReport,
   LedgerChainVerifyOptions,
 } from './horizon/ledgerHashChainVerifier.js';
+
+export {
+  declaredLicense,
+  evaluateSpdx,
+  LICENSE_POLICIES,
+  LicenseComplianceScanner,
+  parseLicensePolicy,
+  parseSpdxExpression,
+  renderLicenseReport,
+  SpdxSyntaxError,
+} from './supply-chain/licenseScanner.js';
+export type {
+  LicenseFinding,
+  LicenseFindingKind,
+  LicensePolicy,
+  LicenseReport,
+  LicenseScanOptions,
+  LicenseVerdict,
+  SpdxNode,
+} from './supply-chain/licenseScanner.js';
+export { OfflineAuditBundler, renderBundleVerification } from './supply-chain/offlineBundler.js';
+export type {
+  BundleInput,
+  BundleManifest,
+  BundleVerification,
+  OfflineRunResult,
+  PackedBundle,
+  VerifyBundleOptions,
+} from './supply-chain/offlineBundler.js';
+export { OfflineNetworkError, withNetworkBlocked } from './supply-chain/networkGuard.js';
+export {
+  createGitRunner,
+  DEFAULT_AUDITED_PATHS,
+  GitSignatureVerifier,
+  parseAllowedSigners,
+  renderGitSignatureReport,
+} from './supply-chain/gitSignatureVerifier.js';
+export type {
+  AllowedSigners,
+  GitResult,
+  GitRunner,
+  GitSignatureOptions,
+  GitSignatureReport,
+  SignatureRecord,
+  SignatureVerdict,
+} from './supply-chain/gitSignatureVerifier.js';
+export {
+  decodeTokenClaims,
+  normalizeTrustPolicy,
+  OidcWorkloadValidator,
+  parsePolicySource,
+  renderOidcReport,
+} from './supply-chain/oidcWorkloadValidator.js';
+export type {
+  CloudProvider,
+  OidcFinding,
+  OidcPolicyReport,
+  OidcRule,
+  TokenCheck,
+  TokenReport,
+  TrustGrant,
+} from './supply-chain/oidcWorkloadValidator.js';
+export {
+  TomlTimelineForensics,
+  formatTimelineMarkdown,
+  formatTimelineTable,
+} from './analytics/timelineForensics.js';
+export type {
+  ForensicEvent,
+  ForensicEventSeverity,
+  ForensicEventType,
+  GitTimelineOptions,
+  RevisionSnapshot,
+  SemanticDiffEntry,
+  TimelineEntry,
+  TimelineForensicsReport,
+  TimelineFormat,
+} from './analytics/timelineForensics.js';
+export {
+  DifferentialPrivacyAggregator,
+  PrivacyBudgetExhaustedError,
+  clampValue,
+  formatPrivateReportText,
+} from './analytics/differentialPrivacy.js';
+export type {
+  AnchorTelemetryRecord,
+  BatchAggregationOptions,
+  DifferentialPrivacyOptions,
+  NoiseMechanism,
+  PrivacyBudgetStatus,
+  PrivateEcosystemReport,
+  PrivateQueryResult,
+  QueryBudgetEntry,
+} from './analytics/differentialPrivacy.js';
+export {
+  AuditHistoryWarehouse,
+  WAREHOUSE_SCHEMA_VERSION,
+  computeReadinessScore,
+  renderTrendText,
+  sha256Hex,
+} from './analytics/auditWarehouse.js';
+export type {
+  AuditFindingRecord,
+  AuditRunSnapshot,
+  AuditWarehouseOptions,
+  FlappingRuleEntry,
+  MttrEntry,
+  RecordRunInput,
+  RegressionAlert,
+  ScoreTrendPoint,
+  ScoreTrendReport,
+  StorageBackend,
+  TrendWindow,
+} from './analytics/auditWarehouse.js';
+export { ANALYTICS_SCHEMAS, ColumnarAnalyticsExporter } from './analytics/columnarExporter.js';
+export type {
+  AnalyticsTableName,
+  ArrowLogicalType,
+  BatchDomainReport,
+  ColumnarBatch,
+  ColumnFieldSchema,
+  SqlDialect,
+  TableSchema,
+} from './analytics/columnarExporter.js';
+export {
+  DEFAULT_PILLAR_WEIGHTS,
+  EcosystemLeaderboardAggregator,
+  assignTierBadge,
+  computePercentile,
+} from './analytics/leaderboardAggregator.js';
+export type {
+  AnchorBatchInput,
+  AnchorLeaderboardEntry,
+  CohortStatistics,
+  LeaderboardOptions,
+  LeaderboardReport,
+  PillarName,
+  PillarWeights,
+  TierBadge,
+  TopViolationEntry,
+} from './analytics/leaderboardAggregator.js';
+export { SignedAttestationEngine } from './analytics/signedAttestation.js';
+export type {
+  AttestationPayload,
+  AttestationReceipt,
+  SignAttestationInput,
+  VerifyAttestationInput,
+  VerifyAttestationResult,
+} from './analytics/signedAttestation.js';
+export {
+  escapeHclString,
+  extractHostingInfo,
+  TerraformHclGenerator,
+  validateHclSyntax,
+} from './generators/terraformHcl.js';
+export type {
+  ExtractedTomlHostingInfo,
+  HclSanityCheckResult,
+  TerraformCloudProvider,
+  TerraformHclOptions,
+  TerraformHclResult,
+} from './generators/terraformHcl.js';
+export {
+  JSON_RPC_INTERNAL_ERROR,
+  JSON_RPC_INVALID_PARAMS,
+  JSON_RPC_INVALID_REQUEST,
+  JSON_RPC_METHOD_NOT_FOUND,
+  JSON_RPC_PARSE_ERROR,
+  JsonRpcLintServer,
+  RPC_METHODS,
+} from './rpc/jsonRpcServer.js';
+export type {
+  JsonRpcErrorObject,
+  JsonRpcRequest,
+  JsonRpcResponse,
+  JsonRpcServerOptions,
+} from './rpc/jsonRpcServer.js';
+export { ApiCollectionExporter } from './generators/apiCollection.js';
+export type {
+  ApiCollectionOptions,
+  BrunoWorkspace,
+  CollectionFormat,
+  PostmanCollectionV21,
+  PostmanEvent,
+  PostmanFolderItem,
+  PostmanRequestItem,
+  PostmanVariable,
+} from './generators/apiCollection.js';
+export { APPLE_AASA_MAX_BYTES, MobileDeepLinkVerifier } from './network/mobileDeepLinkVerifier.js';
+export type {
+  DeepLinkDiagnostic,
+  DeepLinkFetchFn,
+  DeepLinkFetchResponse,
+  DeepLinkPlatform,
+  DeepLinkVerificationResult,
+  MobileDeepLinkVerifierOptions,
+} from './network/mobileDeepLinkVerifier.js';
