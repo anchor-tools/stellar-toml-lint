@@ -93,7 +93,7 @@ describe('SbomGenerator', () => {
     });
     const manifest = generator.readManifest();
     expect(manifest.name).toBe('demo-anchor');
-    const components = generator.readComponents(manifest);
+    const components = generator.readComponents();
     expect(components).toHaveLength(3);
 
     const dep = components.find((c) => c.name === 'dep');
@@ -139,7 +139,7 @@ describe('SbomGenerator', () => {
     );
     const generator = new SbomGenerator({ rootDir: dir });
     const manifest = generator.readManifest();
-    const components = generator.readComponents(manifest);
+    const components = generator.readComponents();
     expect(components.map((c) => c.name)).toContain('a');
     expect(components.map((c) => c.name)).toContain('b');
     expect(components.find((c) => c.name === 'a')?.version).toBe('');

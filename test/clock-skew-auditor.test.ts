@@ -193,7 +193,6 @@ describe('ClockSkewToleranceAuditor', () => {
 
   it('returns a finding when the challenge fails or is malformed', async () => {
     const now = 1_700_000_000_000;
-    const auditor = new ClockSkewToleranceAuditor({ now: () => now });
 
     const unreachable = await new ClockSkewToleranceAuditor({
       now: () => now,

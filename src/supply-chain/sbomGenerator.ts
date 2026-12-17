@@ -176,7 +176,7 @@ export class SbomGenerator {
   }
 
   /** Parses `package-lock.json` lockfileVersion 2 or 3 into components. */
-  readComponents(manifest: SbomPackageManifest): SbomComponent[] {
+  readComponents(): SbomComponent[] {
     const raw = readJson(join(this.rootDir, 'package-lock.json'), 'package-lock.json');
     if (!isRecord(raw)) throw new Error('package-lock.json must contain a JSON object');
     const lockVersion = raw.lockfileVersion;
@@ -355,11 +355,9 @@ export class SbomGenerator {
   toSpdx(
     manifest: SbomPackageManifest,
     components: SbomComponent[],
-    _findings: SbomFinding[],
   ): Record<string, unknown> {
     const rootId = 'SPDXRef-RootPackage';
     const rootPurl = buildPurl(manifest.name, manifest.version);
-    const byName = this.dependencyPurls(components);
     const idByName = new Map<string, string>();
     const ids = new Map<SbomComponent, string>();
     components.forEach((component, index) => {
@@ -459,11 +457,11 @@ export class SbomGenerator {
   /** Builds the requested SBOM document, components, and audit findings. */
   generate(format: SbomFormat): SbomDocument {
     const manifest = this.readManifest();
-    const components = this.readComponents(manifest);
+    const components = this.readComponents();
     const findings = this.audit(manifest, components);
     const bom = format === 'cyclonedx'
       ? this.toCycloneDx(manifest, components, findings)
-      : this.toSpdx(manifest, components, findings);
+      : this.toSpdx(manifest, components);
     return { format, bom, components, findings };
   }
 }
