@@ -281,6 +281,11 @@ import {
   renderDirectorySyncReport,
 } from './protocols/directorySyncVerifier.js';
 import { isWasmMemory, wasmRuntime } from './wasm/wasmApi.js';
+import {
+  runSupplyChainCommand,
+  SUPPLY_CHAIN_COMMANDS,
+  SUPPLY_CHAIN_USAGE,
+} from './supply-chain/cli.js';
 import type { Diagnostic, LintOptions, LintResult, RuleOverrides } from './types.js';
 import type { SemanticRule } from './engine/semanticRuleEngine.js';
 
@@ -861,7 +866,8 @@ HORIZON COMMANDS
   stellar-toml-lint audit-rpc-parity --urls <u1,u2,u3>
   stellar-toml-lint verify-ledger-chain --file <ledger.xdr.gz>
                           Verify LedgerHeaderHistoryEntry hash-chain continuity
-`;
+
+${SUPPLY_CHAIN_USAGE}`;
 
 const SUBCOMMANDS = new Set([
   'audit-reserves',
@@ -872,6 +878,7 @@ const SUBCOMMANDS = new Set([
   'sandbox',
   'audit-rpc-parity',
   'verify-ledger-chain',
+  ...SUPPLY_CHAIN_COMMANDS,
 ]);
 
 /** Opt-in audits that run on the parsed document, on top of the standard rules. */
@@ -3923,9 +3930,8 @@ async function ciScorecardCommand(args: string[]): Promise<number> {
 }
 
 async function main(argv: string[]): Promise<number> {
-  if (argv[0] !== undefined && AUDIT_COMMANDS.has(argv[0])) {
-    return runAuditCommand(argv);
-  }
+  // `--bundle-offline <out>` is the flag form of `bundle create --out <out>`.
+  if (argv[0] === '--bundle-offline') argv = ['bundle', 'create', '--out', ...argv.slice(1)];
   if (argv[0] !== undefined && SUBCOMMANDS.has(argv[0])) {
     try {
       return await runSubcommand(argv[0], argv.slice(1));
@@ -5453,6 +5459,7 @@ async function runSubcommand(command: string, argv: string[]): Promise<number> {
     case 'verify-ledger-chain':
       return runVerifyLedgerChain(argv);
     default:
+      if (SUPPLY_CHAIN_COMMANDS.has(command)) return runSupplyChainCommand(command, argv);
       throw new Error(`Unknown command "${command}".`);
   }
 }

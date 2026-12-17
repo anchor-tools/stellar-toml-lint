@@ -1721,3 +1721,65 @@ export type {
   LedgerChainReport,
   LedgerChainVerifyOptions,
 } from './horizon/ledgerHashChainVerifier.js';
+
+export {
+  declaredLicense,
+  evaluateSpdx,
+  LICENSE_POLICIES,
+  LicenseComplianceScanner,
+  parseLicensePolicy,
+  parseSpdxExpression,
+  renderLicenseReport,
+  SpdxSyntaxError,
+} from './supply-chain/licenseScanner.js';
+export type {
+  LicenseFinding,
+  LicenseFindingKind,
+  LicensePolicy,
+  LicenseReport,
+  LicenseScanOptions,
+  LicenseVerdict,
+  SpdxNode,
+} from './supply-chain/licenseScanner.js';
+export { OfflineAuditBundler, renderBundleVerification } from './supply-chain/offlineBundler.js';
+export type {
+  BundleInput,
+  BundleManifest,
+  BundleVerification,
+  OfflineRunResult,
+  PackedBundle,
+  VerifyBundleOptions,
+} from './supply-chain/offlineBundler.js';
+export { OfflineNetworkError, withNetworkBlocked } from './supply-chain/networkGuard.js';
+export {
+  createGitRunner,
+  DEFAULT_AUDITED_PATHS,
+  GitSignatureVerifier,
+  parseAllowedSigners,
+  renderGitSignatureReport,
+} from './supply-chain/gitSignatureVerifier.js';
+export type {
+  AllowedSigners,
+  GitResult,
+  GitRunner,
+  GitSignatureOptions,
+  GitSignatureReport,
+  SignatureRecord,
+  SignatureVerdict,
+} from './supply-chain/gitSignatureVerifier.js';
+export {
+  decodeTokenClaims,
+  normalizeTrustPolicy,
+  OidcWorkloadValidator,
+  parsePolicySource,
+  renderOidcReport,
+} from './supply-chain/oidcWorkloadValidator.js';
+export type {
+  CloudProvider,
+  OidcFinding,
+  OidcPolicyReport,
+  OidcRule,
+  TokenCheck,
+  TokenReport,
+  TrustGrant,
+} from './supply-chain/oidcWorkloadValidator.js';

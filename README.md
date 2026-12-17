@@ -291,6 +291,42 @@ stellar-toml-lint sandbox provision --network testnet --set-home-domain sandbox.
 stellar-toml-lint verify-ledger-chain --file ledger-001.xdr.gz
 ```
 
+### Supply-chain commands
+
+```bash
+# Check the SPDX license of every installed npm package
+stellar-toml-lint audit-licenses --policy apache2-compatible --omit-dev
+
+# Pack an air-gapped audit bundle, then verify and lint it with the network blocked
+stellar-toml-lint bundle create --toml stellar.toml --out audit.stlbundle.json.gz
+stellar-toml-lint bundle verify --in audit.stlbundle.json.gz --expect-digest <sha256>
+
+# Require authorized signatures on every commit that touches stellar.toml
+stellar-toml-lint audit-git-sigs --range origin/main..HEAD --allowed-keys .github/allowed_signers
+
+# Audit the cloud trust policy that lets CI deploy, optionally against a sample token
+stellar-toml-lint audit-oidc-policy --policy trust-policy.json --token-file token.jwt
+```
+
+Each command takes `--format json` and exits `0` on success, `1` on findings, and `2` on bad usage.
+
+- **`audit-licenses`** takes `permissive`, `apache2-compatible`, or a JSON file with `allow`,
+  `review`, and `deny` lists of SPDX ids (a trailing `*` matches a prefix), `unlisted` and `unknown`
+  verdicts, and `waivers` that map a package to the reason it was cleared. Licenses marked `review`
+  fail only under `--strict`.
+- **`bundle`** produces the same bytes for the same inputs. The manifest detects corruption, but
+  anyone who can edit a bundle can also rebuild it, so send the printed digest separately and pass it
+  to `--expect-digest`. `--fixtures` takes a `--mock-fixtures` directory, `--har` a browser capture,
+  and `--include` any other file, such as an ISO code table. Catalog snapshots older than 30 days
+  draw a warning (`--max-age-days`).
+- **`audit-git-sigs`** reads full GPG fingerprints and OpenSSH `allowed_signers` lines from one file.
+  Besides `stellar.toml` it covers `.stellartomlrc.json`, `allowed_signers`, `CODEOWNERS`, and the
+  allowlist itself; add more with `--path`. In a pull request, take the allowlist from the base
+  branch, not from the branch under review. GPG keys must be trusted in the local keyring.
+- **`audit-oidc-policy`** reads AWS role trust policies, GCP workload identity pool providers, and
+  Azure federated identity credentials, as JSON or YAML. It checks claims but does not verify the
+  token's signature. Prefer `--token-file` to `--token`, which leaves the token in shell history.
+
 ### OpenTelemetry trace context audit
 
 Run `stellar-toml-lint --audit-opentelemetry stellar.toml` to probe each declared
