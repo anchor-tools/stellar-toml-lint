@@ -1,33 +1,71 @@
+import { MicaComplianceValidator } from './micaValidator.js';
+import { LeiComplianceVerifier } from './leiVerifier.js';
+import { Iso4217CurrencyValidator } from './iso4217Validator.js';
+import { Iso20022MappingVerifier } from './iso20022Verifier.js';
+import type { Iso20022Options } from './iso20022Verifier.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { parse as parseToml } from 'smol-toml';
 import { DataResidencyAuditor } from './dataResidencyAuditor.js';
+import { FeeBoundaryAnalyzer } from './feeBoundaryAnalyzer.js';
+import { IbanBicValidator } from './ibanBicValidator.js';
+import { JurisdictionPolicyValidator } from './jurisdictionValidator.js';
 import { MerkleSumLiabilityEngine } from './merkleSumEngine.js';
 import type { LiabilityReserveTotal } from './merkleSumEngine.js';
 import { RedemptionSlaCalendarValidator } from './redemptionCalendarValidator.js';
 import { SanctionsRefreshCadenceChecker } from './sanctionsCadenceChecker.js';
+import { LOT_METHODS, TaxReconciliationValidator } from './taxReconciliationValidator.js';
+import type { LotMethod } from './taxReconciliationValidator.js';
 import { record, text, timestamp } from './common.js';
 
 export const COMPLIANCE_COMMANDS = new Set([
+  'audit-mica',
+  'verify-lei',
+  'verify-iso4217',
+  'verify-iso20022',
   'audit-data-residency',
   'verify-redemption-sla',
   'audit-sanctions-cadence',
+  'verify-jurisdictions',
+  'audit-fee-bounds',
+  'verify-bank-id',
+  'audit-tax-export',
   'pol',
 ]);
 export const COMPLIANCE_USAGE = `COMPLIANCE COMMANDS (JSON output; opt-in)
+  audit-mica <stellar.toml> [--online] [--format json|markdown] [--at <timestamp>]
+  verify-lei --lei <20-character LEI> [--online] [--gleif <record.json>]
+             [--toml <stellar.toml>] [--at <timestamp>]
+  verify-iso4217 <stellar.toml> [--quotes <SEP-38-fixtures.json>]
+  verify-iso20022 --xml <message.xml> [--toml <stellar.toml>]
+                 [--rounding-policy reject|floor|half-even]
   audit-data-residency --domain <domain> [--geoip <ip-country-map.json>]
                        Or --file <stellar.toml>; optional --aml-minimum <P5Y>
   verify-redemption-sla --file <schedule.json> [--at <ISO timestamp>]
   audit-sanctions-cadence --file <policy.json> [--at <ISO timestamp>]
                          [--max-refresh-hours <hours>]
+  verify-jurisdictions --file <config.json> [--strict]
+  audit-fee-bounds --file <info.json>
+  verify-bank-id [--iban <iban>] [--bic <bic>] [--schema <schema.json>]
+  audit-tax-export --file <ledger.json|ledger.csv> [--method FIFO|LIFO|HIFO|SPEC_ID]
+                   [--toml <stellar.toml>]
   pol build --liabilities <file.json> --signing-key <ed25519-private.pem> [--out <file>]
   pol verify --receipt <receipt.json> --public-key <trusted-public.pem>
              --reserves <independent-totals.json>
 `;
 
-function flags(argv: string[], allowed: readonly string[]): Map<string, string> {
+function flags(
+  argv: string[],
+  allowed: readonly string[],
+  booleanAllowed: readonly string[] = [],
+): Map<string, string> {
   const result = new Map<string, string>();
   for (let i = 0; i < argv.length; i++) {
     const name = argv[i]!;
+    if (booleanAllowed.includes(name)) {
+      if (result.has(name)) throw new Error(`Duplicate option ${name}`);
+      result.set(name, 'true');
+      continue;
+    }
     if (!allowed.includes(name)) throw new Error(`Unknown option "${name}"`);
     const value = argv[++i];
     if (!value || value.startsWith('--')) throw new Error(`${name} requires a value`);
@@ -52,6 +90,82 @@ export async function runComplianceCommand(command: string, argv: string[]): Pro
   if (argv.includes('--help')) {
     process.stdout.write(COMPLIANCE_USAGE);
     return 0;
+  }
+  if (command === 'audit-mica' || command === 'verify-iso4217') {
+    const positional = argv[0] !== undefined && !argv[0].startsWith('--') ? argv[0] : undefined;
+    const args = flags(
+      positional === undefined ? argv : argv.slice(1),
+      ['--file', '--format', '--at', '--quotes'],
+      ['--online'],
+    );
+    if (positional !== undefined && args.has('--file'))
+      throw new Error('Provide a positional file or --file, not both');
+    const path = positional ?? required(args, '--file');
+    const document = parseToml(await readFile(path, 'utf8'));
+    if (command === 'audit-mica') {
+      if (args.has('--quotes')) throw new Error('--quotes belongs to verify-iso4217');
+      const format = args.get('--format') ?? 'json';
+      if (format !== 'json' && format !== 'markdown')
+        throw new Error('--format must be json or markdown');
+      const at = args.get('--at');
+      const time = at === undefined ? undefined : timestamp(at);
+      const validator = new MicaComplianceValidator({
+        online: args.has('--online'),
+        now: time === undefined ? undefined : () => time,
+      });
+      const result = await validator.validate(document);
+      if (format === 'markdown') process.stdout.write(validator.toMarkdown(result));
+      else output(result);
+      return result.ok ? 0 : 1;
+    }
+    if (args.has('--online') || args.has('--at') || args.has('--format'))
+      throw new Error('verify-iso4217 is an offline JSON command');
+    const identifiers = new Set<string>();
+    const collect = (value: unknown, depth = 0): void => {
+      if (depth > 64) throw new Error('Quote fixture nesting exceeds 64 levels');
+      if (typeof value === 'string') {
+        if (value.startsWith('iso4217:')) identifiers.add(value);
+      } else if (Array.isArray(value)) value.forEach((item) => collect(item, depth + 1));
+      else if (typeof value === 'object' && value !== null)
+        Object.values(record(value)).forEach((item) => collect(item, depth + 1));
+    };
+    const quotes = args.get('--quotes');
+    if (quotes !== undefined) collect(await jsonFile(quotes));
+    const result = new Iso4217CurrencyValidator().validate(document, [...identifiers]);
+    output({ ...result, quoteIdentifiersChecked: [...identifiers] });
+    return result.ok ? 0 : 1;
+  }
+  if (command === 'verify-lei') {
+    const args = flags(argv, ['--lei', '--gleif', '--toml', '--at'], ['--online']);
+    const at = args.get('--at'),
+      fixture = args.get('--gleif'),
+      toml = args.get('--toml');
+    const time = at === undefined ? undefined : timestamp(at);
+    const result = await new LeiComplianceVerifier({
+      now: time === undefined ? undefined : () => time,
+    }).verify(required(args, '--lei'), {
+      online: args.has('--online'),
+      gleifRecord: fixture === undefined ? undefined : await jsonFile(fixture),
+      documentation:
+        toml === undefined
+          ? undefined
+          : record(parseToml(await readFile(toml, 'utf8'))).DOCUMENTATION,
+    });
+    output(result);
+    return result.ok ? 0 : 1;
+  }
+  if (command === 'verify-iso20022') {
+    const args = flags(argv, ['--xml', '--toml', '--rounding-policy']);
+    const toml = args.get('--toml');
+    const options: Iso20022Options = {
+      roundingPolicy: args.get('--rounding-policy') as Iso20022Options['roundingPolicy'],
+      stellarToml: toml === undefined ? undefined : parseToml(await readFile(toml, 'utf8')),
+    };
+    const result = new Iso20022MappingVerifier(options).verify(
+      await readFile(required(args, '--xml'), 'utf8'),
+    );
+    output(result);
+    return result.ok ? 0 : 1;
   }
   if (command === 'pol') {
     const [action, ...rest] = argv;
@@ -159,6 +273,76 @@ export async function runComplianceCommand(command: string, argv: string[]): Pro
           : async (ip) => (typeof mapping[ip] === 'string' ? mapping[ip] : null),
     });
     const result = await auditor.audit(parseToml(source));
+    output(result);
+    return result.ok ? 0 : 1;
+  }
+  if (command === 'verify-jurisdictions') {
+    const args = flags(argv, ['--file'], ['--strict']);
+    const input = await jsonFile(required(args, '--file'));
+    const validator = new JurisdictionPolicyValidator({
+      strictCompliance: args.has('--strict'),
+    });
+    const result = validator.validate(input);
+    output(result);
+    return result.ok ? 0 : 1;
+  }
+  if (command === 'audit-fee-bounds') {
+    const args = flags(argv, ['--file']);
+    const filePath = required(args, '--file');
+    const rawText = await readFile(filePath, 'utf8');
+    const input: unknown = filePath.toLowerCase().endsWith('.toml')
+      ? parseToml(rawText)
+      : (JSON.parse(rawText) as unknown);
+    const analyzer = new FeeBoundaryAnalyzer();
+    const result = analyzer.analyze(input);
+    output(result);
+    return result.ok ? 0 : 1;
+  }
+  if (command === 'verify-bank-id') {
+    const args = flags(argv, ['--iban', '--bic', '--schema']);
+    const iban = args.get('--iban');
+    const bic = args.get('--bic');
+    const schemaPath = args.get('--schema');
+    if (iban === undefined && bic === undefined && schemaPath === undefined) {
+      throw new Error('Provide at least one of --iban, --bic, or --schema');
+    }
+    const validator = new IbanBicValidator();
+    const ibanResult = iban !== undefined ? validator.validateIban(iban) : undefined;
+    const bicResult = bic !== undefined ? validator.validateBic(bic) : undefined;
+    const schemaResult =
+      schemaPath !== undefined
+        ? validator.auditWithdrawalSchema(await jsonFile(schemaPath))
+        : undefined;
+    const ok = (ibanResult?.ok ?? true) && (bicResult?.ok ?? true) && (schemaResult?.ok ?? true);
+    output({
+      ok,
+      ...(ibanResult ? { iban: ibanResult } : {}),
+      ...(bicResult ? { bic: bicResult } : {}),
+      ...(schemaResult ? { schema: schemaResult } : {}),
+    });
+    return ok ? 0 : 1;
+  }
+  if (command === 'audit-tax-export') {
+    const args = flags(argv, ['--file', '--method', '--toml']);
+    const filePath = required(args, '--file');
+    const methodRaw = (args.get('--method') ?? 'FIFO').toUpperCase();
+    if (!LOT_METHODS.includes(methodRaw as LotMethod)) {
+      throw new Error(`Invalid --method "${methodRaw}"; expected one of ${LOT_METHODS.join(', ')}`);
+    }
+    const tomlPath = args.get('--toml');
+    const stellarToml =
+      tomlPath !== undefined
+        ? (parseToml(await readFile(tomlPath, 'utf8')) as Record<string, unknown>)
+        : undefined;
+    const rawText = await readFile(filePath, 'utf8');
+    const input: unknown = filePath.toLowerCase().endsWith('.csv')
+      ? rawText
+      : (JSON.parse(rawText) as unknown);
+    const validator = new TaxReconciliationValidator({
+      method: methodRaw as LotMethod,
+      stellarToml,
+    });
+    const result = validator.validate(input);
     output(result);
     return result.ok ? 0 : 1;
   }

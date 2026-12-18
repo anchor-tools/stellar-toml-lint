@@ -212,6 +212,11 @@ and only `--write` changes the file. `--split` instead emits modular partials gr
 | `-f, --format <fmt>`          | `text` (default), `json`, `ndjson`, `sarif`, `github`, `junit`, `html`, `checkstyle`, `markdown`, `syslog` (RFC 5424), `journald` (JSON lines) |
 | `--strict`                    | Treat warnings as errors                                                                                                                       |
 | `--max-warnings <n>`          | Fail if warnings exceed `n`                                                                                                                    |
+| `-f csv`                      | RFC 4180 CSV that is safe to open in Excel; see [CSV exports](#csv-exports-for-spreadsheets)                                                   |
+| `--columns <list>`            | With `-f csv`: columns to write, in order, such as `file,line,severity,rule,message`                                                           |
+| `--csv-table <name>`          | With `-f csv`: `diagnostics` (default), `assets`, or `validators`                                                                              |
+| `--csv-bom`                   | With `-f csv`: start with a UTF-8 byte order mark, which Excel needs                                                                           |
+| `--template <file\|name>`     | Render each report with a Mustache template; see [custom report templates](#custom-report-templates)                                           |
 | `--check-network`             | Verify accounts, CORS pre-flight responses, `HORIZON_URL`, SEP-8 flags, `ANCHOR_QUOTE_SERVER`, and SEP-6 `/info` online                        |
 | `--verify-sep10`              | Verify SEP-10 nonce uniqueness and replay resistance (requires `--check-network`)                                                              |
 | `--audit-quotes`              | Book an ANCHOR_QUOTE_SERVER SEP-38 quote and execute it on TRANSFER_SERVER (requires `--check-network`)                                        |
@@ -289,6 +294,76 @@ stellar-toml-lint sandbox provision --network testnet --set-home-domain sandbox.
 
 # Verify a history archive ledger header hash chain
 stellar-toml-lint verify-ledger-chain --file ledger-001.xdr.gz
+```
+
+### Classic operation audits
+
+Two commands check a classic Stellar operation before anyone signs it. Neither signs or
+submits anything.
+
+```bash
+# Can this account be merged yet? What has to be cleared first?
+stellar-toml-lint simulate-merge --source G... --dest G... [--ledger <n>] [--format text|json]
+# What would this BumpSequenceOp do to the account and to its pre-signed envelopes?
+stellar-toml-lint audit-bump-seq --current-seq <n> --bump-to <m> [--envelopes <glob|dir>]
+```
+
+**`simulate-merge`** reads the source and destination from Horizon (`--horizon <url>`, default
+the public network) or from JSON snapshots of a Horizon account (`--source-snapshot <file>`,
+`--dest-snapshot <file>`; a destination snapshot of `null` means "does not exist"). It names every
+blocker with the Horizon result code the network would return, and prints an ordered plan of the
+operations that clear them before the final merge:
+
+| Blocker                                                                                          | Result code          |
+| ------------------------------------------------------------------------------------------------ | -------------------- |
+| destination is the source                                                                        | `op_malformed`       |
+| destination does not exist                                                                       | `op_no_account`      |
+| `AUTH_IMMUTABLE` set on the source (can never be cleared)                                        | `op_immutable_set`   |
+| trustlines (with or without a balance), pool shares, open offers, data entries, extra signers    | `op_has_sub_entries` |
+| source sequence at or past `ledger << 32` (needs `--ledger`)                                     | `op_seqnum_too_far`  |
+| merged balance would overflow the destination                                                    | `op_dest_full`       |
+| the source still sponsors entries, including claimable balances                                  | `op_is_sponsor`      |
+| destination can never sign again (blackholed account); the network allows it, the audit does not | `policy`             |
+
+The plan is deterministic: offers, then pool withdrawals, payments of remaining balances,
+trustline removal, data entries, signers, sponsorships, then `AccountMerge`. Exit code `0` means
+the merge would succeed now, `1` that it would not, `2` a usage error or an unreadable account.
+Without an offers list in the snapshot the number of offers is derived from `subentry_count`, and
+the report says so.
+
+**`audit-bump-seq`** compares `--bump-to` with `--current-seq` using 64-bit integers only. A bump
+that is not above the transaction's own sequence (`current + 1`) is a no-op or a backward bump
+and is an error; a bump to `INT64_MAX` is an error because the account could never submit
+another transaction, and one that leaves less than `--warn-headroom` (default 2^40) sequence
+numbers is a warning. With `--envelopes` (a file, a directory or a glob of base64
+`TransactionEnvelope` XDR, one per line or as a JSON array) every envelope for the account
+(`--account`, inferred when they all share one) is classified against the account's sequence
+`after = max(bumpTo, current + 1)`:
+
+| Result           | Envelope sequence | Meaning                                                                                                               |
+| ---------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `invalidated`    | below `after`     | can never apply                                                                                                       |
+| `exact-boundary` | equal to `after`  | invalidated, by exactly one: check it is intended                                                                     |
+| `preserved`      | above `after`     | stays queued; `applicableNow` says whether it could be submitted immediately (`minSeqNum` preconditions are honoured) |
+
+Use `--network public|testnet|futurenet|<passphrase>` so the envelope hashes match your network.
+Exit code `1` when any finding is an error.
+
+### Soroban DeFi and wallet verifiers
+
+These commands read local JSON or WASM files only; they never contact the network.
+
+```bash
+# Check a WebAuthn passkey assertion before __check_auth hands it to secp256r1_verify:
+# rpIdHash, User Present / User Verified flags, origin, challenge binding to the
+# Soroban signature_payload, low-S form and the P-256 signature itself
+stellar-toml-lint verify-passkey --assertion assertion.json --domain wallet.example.com
+
+# Price BLS12-381 host calls (Protocol 22, CAP-0059) against the per-transaction CPU and memory
+# limits: a Groth16 verifier with 5 public inputs, or explicit MSM and pairing sizes. --params
+# takes a JSON file with costParams, limits and overheadMarginBps overrides for newer networks
+stellar-toml-lint estimate-bls-budget --groth16-inputs 5 --wasm verifier.wasm
+stellar-toml-lint estimate-bls-budget --msm-g1 16 --pairings 4 --params mainnet-costs.json --json
 ```
 
 ### Supply-chain commands
@@ -1117,6 +1192,64 @@ Each linted file becomes one `<file>` element and each diagnostic an `<error>` c
 `column`, `severity`, `message`, and `source` — the rule id, so a dashboard can group, baseline, or
 suppress findings the way it would a Checkstyle check. Severity maps straight across (`error`,
 `warning`, `info`). Lint one file per report, as with the other machine-readable formats.
+
+### CSV exports for spreadsheets
+
+`--format csv` writes RFC 4180 CSV (CRLF line ends, fields with commas, quotes or line breaks
+quoted, embedded quotes doubled) that is safe to open in Excel or Google Sheets. Several files
+produce one table with a single header row and a `file` column.
+
+```bash
+stellar-toml-lint --format csv --columns file,line,severity,rule,message configs/*.toml > findings.csv
+stellar-toml-lint --format csv --csv-table assets --csv-bom stellar.toml > assets.csv
+```
+
+- `--csv-table diagnostics` (default), `assets` (one row per currency, with the findings that
+  name it) or `validators` (a compliance matrix with a `compliant` column).
+- `--columns a,b,c` picks and orders columns; an unknown or repeated column is a usage error
+  that lists the valid ones.
+- `--csv-bom` starts the file with a UTF-8 byte order mark, which Excel needs to read UTF-8.
+
+Values in a `stellar.toml` are written by whoever runs the anchor, so a cell that starts with
+`=`, `+`, `-`, `@`, a tab or a carriage return would be run as a formula when the file is opened
+(CSV formula injection). Every such text cell is prefixed with a single quote, which spreadsheets
+show as plain text; numbers and booleans are written from their typed value and are not changed.
+
+### Custom report templates
+
+`--template <file|name>` renders each report with a logic-less Mustache template, for formats the
+linter does not ship (Confluence, AsciiDoc, LaTeX, a branded email). `name` is one of the built-in
+templates `asciidoc`, `confluence` or `slack`; a file with that name wins.
+
+```bash
+stellar-toml-lint --template report.mustache stellar.toml > report.html
+stellar-toml-lint --template confluence --strict public/.well-known/stellar.toml
+```
+
+| Syntax                    | Meaning                                                           |
+| ------------------------- | ----------------------------------------------------------------- |
+| `{{name}}`                | value, HTML/XML-escaped (`& < > " '`)                             |
+| `{{{name}}}`, `{{&name}}` | value, not escaped                                                |
+| `{{a.b.c}}`, `{{.}}`      | dotted path; the current item of a loop                           |
+| `{{#name}}...{{/name}}`   | repeats for a list, renders once for any other truthy value       |
+| `{{^name}}...{{/name}}`   | renders when `name` is false, missing, `0`, `""` or an empty list |
+| `{{! comment }}`          | dropped                                                           |
+
+A section, inverted section, close or comment tag alone on a line leaves no blank line. Partials
+and delimiter changes are not supported and are rejected. The built-in templates escape for their
+own format (for example `|` in table cells).
+
+Data available to a template: `file`, `domain`, `version`, `ok`, `summary` (`errors`, `warnings`,
+`infos`, `total`), `hasFindings`, `hasErrors`, `hasWarnings`, the lists `diagnostics`, `errors`,
+`warnings` and `infos` (each item has `index`, `rule`, `severity`, `category`, `message`, `path`,
+`line`, `column`, `location`, `suggestion`, `helpUri`, `isError`, `isWarning`, `isInfo`), and the
+`currencies` and `validators` of the document (scalar fields only).
+
+The engine is pure TypeScript with no dependencies and runs templates in a sandbox: no `eval`, no
+`new Function`, nothing is ever called, only own properties are read (a template naming
+`__proto__`, `constructor` or `prototype` is rejected), and section depth (32), loop iterations
+(100,000), template size (1 MB) and output size (5 MB) are capped. A syntax error is a usage error
+(exit `2`) that names the line and column of the tag, before any file is linted.
 
 ### GitHub step summaries
 
@@ -2215,3 +2348,10 @@ stellar-toml-lint --json-schema > stellar-toml.schema.json
   },
 }
 ```
+
+### Institutional metadata and bank mapping audits
+
+`audit-mica`, `verify-lei`, `verify-iso4217` and `verify-iso20022` provide opt-in
+technical disclosure, exact identifier/currency, and XML reconciliation checks.
+Offline results clearly distinguish unverified live evidence. See the
+[schemas, CLI examples, source references and limits](docs/COMPLIANCE_STANDARDS.md).
