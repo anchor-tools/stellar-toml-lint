@@ -945,6 +945,9 @@ const SUBCOMMANDS = new Set([
   'audit-timelock',
   'audit-vault-inflation',
   'audit-paymaster',
+  'audit-scval',
+  'audit-oracle-median',
+  'plan-restore',
   ...SUPPLY_CHAIN_COMMANDS,
 ]);
 
@@ -3997,6 +4000,16 @@ async function ciScorecardCommand(args: string[]): Promise<number> {
 }
 
 async function main(argv: string[]): Promise<number> {
+  if (argv[0] === '--mcp') {
+    const { StellarTomlMcpServer } = await import('./mcp/server.js');
+    const server = new StellarTomlMcpServer();
+    server.start();
+    await new Promise<void>((resolveClose) => {
+      process.stdin.on('end', () => resolveClose());
+      process.stdin.resume();
+    });
+    return 0;
+  }
   if (argv[0] === 'audit-clock-skew') return runClockSkewCli(argv.slice(1));
   if (argv[0] === 'audit-idempotency') return runIdempotencyCli(argv.slice(1));
   if (argv[0] === 'generate-sbom') return runGenerateSbomCli(argv.slice(1));
@@ -5777,6 +5790,141 @@ async function runSubcommand(command: string, argv: string[]): Promise<number> {
         }
       }
       return result.safe ? 0 : 1;
+    }
+    case 'audit-scval': {
+      const { scanScValXdr, scanResultDiagnostics } = await import('./soroban/scValDosGuard.js');
+      const args = parseSubcommandArgs(
+        argv,
+        ['--xdr', '--max-depth', '--max-nodes', '--max-bytes'],
+        ['--json'],
+      );
+      const xdrInput = args.values.get('--xdr');
+      if (xdrInput === undefined) throw new Error('Provide --xdr <base64>.');
+      const readPositive = (flag: string): number | undefined => {
+        const raw = args.values.get(flag);
+        if (raw === undefined) return undefined;
+        const value = Number(raw);
+        if (!Number.isInteger(value) || value <= 0) throw new Error(`Invalid ${flag} value.`);
+        return value;
+      };
+      const maxDepth = readPositive('--max-depth');
+      const maxNodes = readPositive('--max-nodes');
+      const maxBytes = readPositive('--max-bytes');
+      const result = scanScValXdr(xdrInput, {
+        ...(maxDepth !== undefined ? { maxDepth } : {}),
+        ...(maxNodes !== undefined ? { maxNodes } : {}),
+        ...(maxBytes !== undefined ? { maxBytes } : {}),
+      });
+      const diagnostics = scanResultDiagnostics(result);
+      if (args.booleans.has('--json')) {
+        process.stdout.write(JSON.stringify({ result, diagnostics }, null, 2) + '\n');
+      } else {
+        process.stdout.write(
+          `ScVal scan: ${result.safe ? 'safe' : 'unsafe'} (nodes ${result.nodeCount}, depth ${result.maxDepthSeen}, bytes ${result.bytes})\n`,
+        );
+        for (const finding of result.findings) {
+          process.stdout.write(`- ${finding.kind} at ${finding.offset}: ${finding.message}\n`);
+        }
+      }
+      return result.safe ? 0 : 1;
+    }
+    case 'audit-oracle-median': {
+      const { auditOracleMedianizer } = await import('./soroban/oracleMedianizerVerifier.js');
+      const args = parseSubcommandArgs(
+        argv,
+        ['--feeds', '--max-deviation-bps', '--min-quorum', '--now', '--heartbeat'],
+        ['--json'],
+      );
+      const feedsPath = args.values.get('--feeds');
+      if (feedsPath === undefined) throw new Error('Provide --feeds <snapshot.json>.');
+      const parsed = JSON.parse(await readFile(feedsPath, 'utf8')) as Record<string, unknown>;
+      const config = {
+        ...parsed,
+        ...(args.values.get('--max-deviation-bps') !== undefined
+          ? { maxDeviationBps: Number(args.values.get('--max-deviation-bps')) }
+          : {}),
+        ...(args.values.get('--min-quorum') !== undefined
+          ? { minQuorum: Number(args.values.get('--min-quorum')) }
+          : {}),
+        ...(args.values.get('--now') !== undefined
+          ? { now: Number(args.values.get('--now')) }
+          : {}),
+        ...(args.values.get('--heartbeat') !== undefined
+          ? { defaultHeartbeatSeconds: Number(args.values.get('--heartbeat')) }
+          : {}),
+      } as Parameters<typeof auditOracleMedianizer>[0];
+      const result = auditOracleMedianizer(config);
+      const json = JSON.stringify(
+        result,
+        (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+        2,
+      );
+      if (args.booleans.has('--json')) process.stdout.write(json + '\n');
+      else {
+        process.stdout.write(
+          `Oracle median: ${result.median} (active ${result.activeCount}/${result.totalCount}, quorum ${result.minQuorum}, met ${result.quorumMet})\n`,
+        );
+        for (const diagnostic of result.diagnostics) {
+          process.stdout.write(`- [${diagnostic.severity}] ${diagnostic.message}\n`);
+        }
+      }
+      return result.safe ? 0 : 1;
+    }
+    case 'plan-restore': {
+      const { RestoreFootprintPlanner } = await import('./soroban/restoreFootprintPlanner.js');
+      const args = parseSubcommandArgs(
+        argv,
+        [
+          '--keys',
+          '--max-entries',
+          '--max-bytes',
+          '--write-fee',
+          '--rent-per-byte',
+          '--base-fee',
+          '--format',
+        ],
+        [],
+      );
+      const keysPath = args.values.get('--keys');
+      if (keysPath === undefined) throw new Error('Provide --keys <archived.json>.');
+      const raw = JSON.parse(await readFile(keysPath, 'utf8')) as unknown;
+      const keys = Array.isArray(raw)
+        ? (raw as Parameters<InstanceType<typeof RestoreFootprintPlanner>['plan']>[0])
+        : ((raw as { keys?: Parameters<InstanceType<typeof RestoreFootprintPlanner>['plan']>[0] })
+            .keys ?? []);
+      if (!Array.isArray(keys))
+        throw new Error('Keys file must contain an array of LedgerKey entries.');
+      const planner = new RestoreFootprintPlanner({
+        ...(args.values.get('--max-entries') !== undefined
+          ? { maxEntriesPerBatch: Number(args.values.get('--max-entries')) }
+          : {}),
+        ...(args.values.get('--max-bytes') !== undefined
+          ? { maxWriteBytesPerBatch: Number(args.values.get('--max-bytes')) }
+          : {}),
+        ...(args.values.get('--write-fee') !== undefined
+          ? { writeLedgerEntryFeeStroops: args.values.get('--write-fee') as string }
+          : {}),
+        ...(args.values.get('--rent-per-byte') !== undefined
+          ? { rentPerByteStroops: args.values.get('--rent-per-byte') as string }
+          : {}),
+        ...(args.values.get('--base-fee') !== undefined
+          ? { baseFeeStroops: args.values.get('--base-fee') as string }
+          : {}),
+      });
+      const plan = planner.plan(keys);
+      const markdown = planner.toMarkdown(plan);
+      if (args.values.get('--format') === 'markdown') {
+        process.stdout.write(markdown + '\n');
+      } else {
+        process.stdout.write(
+          JSON.stringify(
+            { ...plan, markdown },
+            (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+            2,
+          ) + '\n',
+        );
+      }
+      return plan.withinLimits ? 0 : 1;
     }
     default:
       if (SUPPLY_CHAIN_COMMANDS.has(command)) return runSupplyChainCommand(command, argv);
