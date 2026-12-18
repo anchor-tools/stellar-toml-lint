@@ -349,6 +349,17 @@ numbers is a warning. With `--envelopes` (a file, a directory or a glob of base6
 Use `--network public|testnet|futurenet|<passphrase>` so the envelope hashes match your network.
 Exit code `1` when any finding is an error.
 
+### Soroban DeFi and wallet verifiers
+
+These commands read local JSON or WASM files only; they never contact the network.
+
+```bash
+# Check a WebAuthn passkey assertion before __check_auth hands it to secp256r1_verify:
+# rpIdHash, User Present / User Verified flags, origin, challenge binding to the
+# Soroban signature_payload, low-S form and the P-256 signature itself
+stellar-toml-lint verify-passkey --assertion assertion.json --domain wallet.example.com
+```
+
 ### Supply-chain commands
 
 ```bash

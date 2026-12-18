@@ -9,6 +9,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `SorobanPasskeyVerifier` and `verify-passkey` command: parses WebAuthn `authenticatorData`,
+  `clientDataJSON` and raw or DER `secp256r1` signatures, and checks the `rpIdHash` against the
+  home domain, the User Present and User Verified flags, the origin, the challenge binding to the
+  Soroban `signature_payload`, the low-S form that `secp256r1_verify` requires, and the P-256
+  signature over `authenticatorData || SHA-256(clientDataJSON)` with Node `crypto`.
 - Opt-in compliance audits: KYC residency/retention matrices (`audit-data-residency`),
   signed uint128 Maxwell Merkle-sum receipts with offline verification (`pol build` / `pol verify`),
   timezone-aware redemption calendars (`verify-redemption-sla`), and screening provider/watchlist

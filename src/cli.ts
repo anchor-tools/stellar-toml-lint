@@ -1057,6 +1057,7 @@ const SUBCOMMANDS = new Set([
   'audit-scval',
   'audit-oracle-median',
   'plan-restore',
+  'verify-passkey',
   ...SUPPLY_CHAIN_COMMANDS,
 ]);
 
@@ -6414,6 +6415,36 @@ async function runSubcommand(command: string, argv: string[]): Promise<number> {
         }
       }
       return result.safe ? 0 : 1;
+    }
+    case 'verify-passkey': {
+      const { verifyPasskeyAssertion } = await import('./soroban/passkeyVerifier.js');
+      const args = parseSubcommandArgs(
+        argv,
+        ['--assertion', '--domain', '--origin'],
+        ['--require-uv', '--json'],
+      );
+      const assertionPath = args.values.get('--assertion');
+      const domain = args.values.get('--domain');
+      if (assertionPath === undefined || domain === undefined) {
+        throw new Error('Provide --assertion <file.json> and --domain <domain>.');
+      }
+      const assertion = JSON.parse(await readFile(assertionPath, 'utf8')) as Parameters<
+        typeof verifyPasskeyAssertion
+      >[0];
+      const origin = args.values.get('--origin');
+      const result = verifyPasskeyAssertion(assertion, {
+        domain,
+        requireUserVerification: args.booleans.has('--require-uv'),
+        ...(origin === undefined ? {} : { expectedOrigin: origin }),
+      });
+      if (args.booleans.has('--json')) process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+      else {
+        process.stdout.write(`Passkey assertion: ${result.valid ? 'valid' : 'rejected'}\n`);
+        for (const diagnostic of result.diagnostics) {
+          process.stdout.write(`- [${diagnostic.severity}] ${diagnostic.message}\n`);
+        }
+      }
+      return result.valid ? 0 : 1;
     }
     case 'plan-restore': {
       const { RestoreFootprintPlanner } = await import('./soroban/restoreFootprintPlanner.js');
