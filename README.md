@@ -2348,3 +2348,10 @@ stellar-toml-lint --json-schema > stellar-toml.schema.json
   },
 }
 ```
+
+### Institutional metadata and bank mapping audits
+
+`audit-mica`, `verify-lei`, `verify-iso4217` and `verify-iso20022` provide opt-in
+technical disclosure, exact identifier/currency, and XML reconciliation checks.
+Offline results clearly distinguish unverified live evidence. See the
+[schemas, CLI examples, source references and limits](docs/COMPLIANCE_STANDARDS.md).
