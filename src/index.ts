@@ -610,6 +610,17 @@ export type {
   DriftType,
 } from './gitops/index.js';
 export type { LspCodeAction, LspRange, LspTextEdit, LspWorkspaceEdit } from './lsp/code-actions.js';
+export { createIvms101Rule, validateIvms101Payload } from './compliance/ivms101Validator.js';
+export {
+  createPrincipalsKeybaseRule,
+  lookupKeybaseHandle,
+  validateIdPhotoHash,
+} from './protocols/principalsKeybaseVerifier.js';
+export {
+  createStrkeyValidatorRule,
+  classifyStrkey,
+} from './protocols/sep23StrkeyValidator.js';
+export { createSep39Rule } from './protocols/sep39Verifier.js';
 export {
   auditTomlAuthTree,
   simulateAuthTree,

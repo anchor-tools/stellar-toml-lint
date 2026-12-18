@@ -276,6 +276,12 @@ import {
   verifySlsaProvenance,
   type SlsaLevel,
 } from './gitops/slsaVerifier.js';
+import { createIvms101Rule, validateIvms101Payload } from './compliance/ivms101Validator.js';
+import type { KeybaseHandleResult } from './protocols/principalsKeybaseVerifier.js';
+import { createPrincipalsKeybaseRule, lookupKeybaseHandle, validateIdPhotoHash } from './protocols/principalsKeybaseVerifier.js';
+import type { DecodeResult } from './protocols/sep23StrkeyValidator.js';
+import { createStrkeyValidatorRule, classifyStrkey } from './protocols/sep23StrkeyValidator.js';
+import { createSep39Rule } from './protocols/sep39Verifier.js';
 import { allRules, IAC_DEPLOYMENT_RULE } from './rules/index.js';
 import { PRESETS, resolvePreset, type PresetName } from './presets.js';
 import { generateBadgeSvg, generateShieldsEndpoint } from './generators/badge.js';
@@ -303,6 +309,12 @@ import { getTomlJsonSchema } from './schema.js';
 import { runCloudKmsSignerCheck, type KmsThresholdLevel } from './gitops/kmsSignerCoordinator.js';
 import { formatKmsSignerReport } from './gitops/kmsReport.js';
 import { KmsError } from './gitops/kmsTypes.js';
+import {
+  runMigration,
+  dryRun as dryRunMigration,
+  type MigrationTarget,
+} from './codemod/migrate.js';
+import type { Diagnostic, LintResult, RuleOverrides, RuleContext, Severity } from './types.js';
 import {
   DriftDetectionError,
   GitOpsDriftDetector,
@@ -427,6 +439,10 @@ interface Cli {
   auditIac?: string;
   followLinks: boolean;
   verifySep10: boolean;
+  verifyIvms101?: boolean;
+  verifyPrincipals?: boolean;
+  inspectStrkey?: boolean;
+  verifySep39?: boolean;
   auditQuotes: boolean;
   auditUnicodeSecurity: boolean;
   auditConsumerProtection: boolean;
@@ -4859,6 +4875,117 @@ async function main(argv: string[]): Promise<number> {
               );
             }
 
+            // Run SEP-23 strkey inspection if requested
+            if (cli.inspectStrkey && fileResult.parsed) {
+              const inspectStrkey = (addr: string) => {
+                const result = classifyStrkey(addr);
+                if (result.valid) {
+                  process.stdout.write(`  ${addr}: version=${result.version}, type=${result.type}\n`);
+                } else {
+                  process.stdout.write(`  ${addr}: invalid - ${result.error}\n`);
+                }
+              };
+
+              // Check ACCOUNTS
+              if (fileResult.parsed.ACCOUNTS && Array.isArray(fileResult.parsed.ACCOUNTS)) {
+                process.stdout.write('ACCOUNTS:\n');
+                fileResult.parsed.ACCOUNTS.forEach((addr, i) => {
+                  process.stdout.write(`  [${i}]: `);
+                  inspectStrkey(addr);
+                });
+              }
+
+              // Check CURRENCIES.issuer
+              if (fileResult.parsed.CURRENCIES && Array.isArray(fileResult.parsed.CURRENCIES)) {
+                process.stdout.write('CURRENCIES issuers:\n');
+                fileResult.parsed.CURRENCIES.forEach((curr, i) => {
+                  if (curr.issuer) {
+                    process.stdout.write(`  [${i}].issuer: `);
+                    inspectStrkey(curr.issuer);
+                  }
+                });
+              }
+
+              // Check CURRENCIES.contract
+              if (fileResult.parsed.CURRENCIES && Array.isArray(fileResult.parsed.CURRENCIES)) {
+                process.stdout.write('CURRENCIES contracts:\n');
+                fileResult.parsed.CURRENCIES.forEach((curr, i) => {
+                  if (curr.contract) {
+                    process.stdout.write(`  [${i}].contract: `);
+                    inspectStrkey(curr.contract);
+                  }
+                });
+              }
+
+              // Check SIGNING_KEY
+              if (fileResult.parsed.SIGNING_KEY) {
+                process.stdout.write('SIGNING_KEY: ');
+                inspectStrkey(fileResult.parsed.SIGNING_KEY);
+              }
+            }
+
+            // Run SEP-39 verification if requested
+            if (cli.verifySep39 && fileResult.parsed) {
+              const rule = createSep39Rule();
+              // Check VALIDATORS for ed25519_signed_payload
+              if (fileResult.parsed.VALIDATORS && Array.isArray(fileResult.parsed.VALIDATORS)) {
+                fileResult.parsed.VALIDATORS.forEach(
+                  (validator: Record<string, unknown>, i: number) => {
+                    if (validator.ed25519_signed_payload !== undefined && typeof validator.ed25519_signed_payload === 'string') {
+                      process.stdout.write(`VALIDATORS[${i}].ed25519_signed_payload: `);
+                      const violations = rule.run({
+                        doc: fileResult.parsed,
+                        report: (d: Diagnostic) => {
+                          d.path = d.path
+                            ? `VALIDATORS[${i}].ed25519_signed_payload.${d.path.split('.').pop()}`
+                            : `VALIDATORS[${i}].ed25519_signed_payload`;
+                          process.stdout.write(`${d.rule}: ${d.message}\n`);
+                        },
+                        source: '',
+                        options: {},
+                      } as RuleContext & { report: (d: Diagnostic) => void });
+                    }
+                  },
+                );
+              }
+            }
+
+            // Run IVMS-101 verification if requested
+            if (cli.verifyIvms101 && fileResult.parsed) {
+              const ivms101Payload = fileResult.parsed.IVMS101;
+              if (ivms101Payload !== undefined) {
+                const { valid, diagnostics } = validateIvms101Payload(ivms101Payload);
+                for (const d of diagnostics) {
+                  const path = d.path ? `IVMS101.${d.path.split('.').pop()}` : 'IVMS101';
+                  process.stdout.write(`${d.rule}: ${d.message} [${path}]\n`);
+                }
+                if (!valid) {
+                  process.exitCode = 1;
+                }
+              }
+            }
+
+            // Run PRINCIPALS Keybase verification if requested
+            if (cli.verifyPrincipals && fileResult.parsed) {
+              const principals = fileResult.parsed.PRINCIPALS;
+              if (Array.isArray(principals)) {
+                principals.forEach((principal, i) => {
+                  const rule = createPrincipalsKeybaseRule();
+                  const violations = rule.run({
+                    doc: fileResult.parsed,
+                    report: (d: Diagnostic) => {
+                      d.path = d.path
+                        ? `PRINCIPALS[${i}].${d.path.split('.').pop()}`
+                        : `PRINCIPALS[${i}]`;
+                      process.stdout.write(`${d.rule}: ${d.message}\n`);
+                    },
+                    source: '',
+                    options: {},
+                  } as RuleContext & { report: (d: Diagnostic) => void });
+                });
+              }
+            }
+
             if (cli.checkNetwork) {
               networkDiagnostics.push(
                 ...(await checkCollateralGovernance(fileResult.parsed, {
@@ -5580,6 +5707,22 @@ function parseArgs(argv: string[]): Cli | 'handled' {
         cli.verifySep10 = true;
         break;
 
+      case '--verify-ivms101':
+        cli.verifyIvms101 = true;
+        break;
+
+      case '--verify-principals':
+        cli.verifyPrincipals = true;
+        break;
+
+      case '--inspect-strkey':
+        cli.inspectStrkey = true;
+        break;
+
+      case '--verify-sep39':
+        cli.verifySep39 = true;
+        break;
+
       case '--audit-quotes':
         cli.auditQuotes = true;
         break;
@@ -5751,6 +5894,22 @@ function parseArgs(argv: string[]): Cli | 'handled' {
 
       case '--audit-vault-secrets':
         cli.auditVaultSecrets = true;
+        break;
+
+      case '--verify-ivms101':
+        cli.verifyIvms101 = true;
+        break;
+
+      case '--verify-principals':
+        cli.verifyPrincipals = true;
+        break;
+
+      case '--inspect-strkey':
+        cli.inspectStrkey = true;
+        break;
+
+      case '--verify-sep39':
+        cli.verifySep39 = true;
         break;
 
       case '--follow-links':
