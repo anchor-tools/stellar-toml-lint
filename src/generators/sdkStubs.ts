@@ -11,12 +11,97 @@ function str(v: unknown, fallback = ''): string {
   return typeof v === 'string' ? v : fallback;
 }
 
-const TS_RESERVED = new Set(['type','class','match','enum','interface','implements','export','default','const','let','var','function','return','if','else','for','while','switch','case','break','continue','new','this','super','extends','import','from','as','typeof','instanceof','in','of','delete','void','null','undefined','true','false','try','catch','finally','throw','async','await','yield']);
-const GO_RESERVED = new Set(['type','struct','func','package','import','return','if','else','for','range','switch','case','default','break','continue','goto','fallthrough','defer','go','select','chan','map','interface','const','var','nil','true','false','iota']);
-const RUST_RESERVED = new Set(['type','struct','enum','trait','impl','fn','let','mut','const','static','pub','mod','use','crate','self','super','match','if','else','for','while','loop','break','continue','return','move','ref','box','async','await','dyn','where','unsafe','extern','trait','macro_rules']);
-const PY_RESERVED = new Set(['class','def','return','if','else','elif','for','while','break','continue','pass','import','from','as','try','except','finally','raise','with','lambda','yield','global','nonlocal','assert','del','in','is','not','and','or','True','False','None','type','match','case']);
+const TS_RESERVED = new Set([
+  'type',
+  'class',
+  'match',
+  'enum',
+  'interface',
+  'implements',
+  'export',
+  'default',
+  'const',
+  'let',
+  'var',
+  'function',
+  'return',
+  'if',
+  'else',
+  'for',
+  'while',
+  'switch',
+  'case',
+  'break',
+  'continue',
+  'new',
+  'this',
+  'super',
+  'extends',
+  'import',
+  'from',
+  'as',
+  'typeof',
+  'instanceof',
+  'in',
+  'of',
+  'delete',
+  'void',
+  'null',
+  'undefined',
+  'true',
+  'false',
+  'try',
+  'catch',
+  'finally',
+  'throw',
+  'async',
+  'await',
+  'yield',
+]);
+const RUST_RESERVED = new Set([
+  'type',
+  'struct',
+  'enum',
+  'trait',
+  'impl',
+  'fn',
+  'let',
+  'mut',
+  'const',
+  'static',
+  'pub',
+  'mod',
+  'use',
+  'crate',
+  'self',
+  'super',
+  'match',
+  'if',
+  'else',
+  'for',
+  'while',
+  'loop',
+  'break',
+  'continue',
+  'return',
+  'move',
+  'ref',
+  'box',
+  'async',
+  'await',
+  'dyn',
+  'where',
+  'unsafe',
+  'extern',
+  'trait',
+  'macro_rules',
+]);
 
-function sanitizeIdent(raw: string, reserved: Set<string>, lang: 'ts'|'go'|'rust'|'python'): string {
+function sanitizeIdent(
+  raw: string,
+  reserved: Set<string>,
+  lang: 'ts' | 'go' | 'rust' | 'python',
+): string {
   let id = raw.replace(/[^A-Za-z0-9_]/g, '_');
   if (/^\d/.test(id)) id = '_' + id;
   if (id === '') id = 'asset';
@@ -80,7 +165,9 @@ export class SdkStubGenerator {
     for (const c of currencies) {
       const code = str(c.code);
       const ident = sanitizeIdent(code, TS_RESERVED, 'ts');
-      lines.push(`    { code: ${JSON.stringify(code)}, ident: ${JSON.stringify(ident)}, issuer: ${JSON.stringify(str(c.issuer))}, contract: ${JSON.stringify(str(c.contract))} },`);
+      lines.push(
+        `    { code: ${JSON.stringify(code)}, ident: ${JSON.stringify(ident)}, issuer: ${JSON.stringify(str(c.issuer))}, contract: ${JSON.stringify(str(c.contract))} },`,
+      );
     }
     lines.push('  ],');
     lines.push('} as const;');
@@ -105,11 +192,15 @@ export class SdkStubGenerator {
     lines.push('');
     lines.push('var Currencies = []Currency{');
     for (const c of currencies) {
-      lines.push(`\t{Code: ${JSON.stringify(str(c.code))}, Issuer: ${JSON.stringify(str(c.issuer))}, Contract: ${JSON.stringify(str(c.contract))}},`);
+      lines.push(
+        `\t{Code: ${JSON.stringify(str(c.code))}, Issuer: ${JSON.stringify(str(c.issuer))}, Contract: ${JSON.stringify(str(c.contract))}},`,
+      );
     }
     lines.push('}');
     lines.push('');
-    lines.push('func (c Currency) String() string { return fmt.Sprintf("%s:%s", c.Code, c.Issuer) }');
+    lines.push(
+      'func (c Currency) String() string { return fmt.Sprintf("%s:%s", c.Code, c.Issuer) }',
+    );
     return lines.join('\n') + '\n';
   }
 
@@ -120,14 +211,16 @@ export class SdkStubGenerator {
     lines.push('');
     lines.push('#[derive(Debug, Clone)]');
     lines.push('pub struct Currency {');
-    lines.push('    pub code: &' + "static str,");
-    lines.push('    pub issuer: &' + "static str,");
-    lines.push('    pub contract: &' + "static str,");
+    lines.push('    pub code: &' + 'static str,');
+    lines.push('    pub issuer: &' + 'static str,');
+    lines.push('    pub contract: &' + 'static str,');
     lines.push('}');
     lines.push('');
     for (const c of currencies) {
       const ident = sanitizeIdent(str(c.code), RUST_RESERVED, 'rust').toUpperCase();
-      lines.push(`pub const CURRENCY_${ident || 'ASSET'}: Currency = Currency { code: ${JSON.stringify(str(c.code))}, issuer: ${JSON.stringify(str(c.issuer))}, contract: ${JSON.stringify(str(c.contract))} };`);
+      lines.push(
+        `pub const CURRENCY_${ident || 'ASSET'}: Currency = Currency { code: ${JSON.stringify(str(c.code))}, issuer: ${JSON.stringify(str(c.issuer))}, contract: ${JSON.stringify(str(c.contract))} };`,
+      );
     }
     return lines.join('\n') + '\n';
   }
@@ -147,7 +240,9 @@ export class SdkStubGenerator {
     lines.push('');
     lines.push('CURRENCIES: List[Currency] = [');
     for (const c of currencies) {
-      lines.push(`    Currency(code=${JSON.stringify(str(c.code))}, issuer=${JSON.stringify(str(c.issuer))}, contract=${JSON.stringify(str(c.contract))}),`);
+      lines.push(
+        `    Currency(code=${JSON.stringify(str(c.code))}, issuer=${JSON.stringify(str(c.issuer))}, contract=${JSON.stringify(str(c.contract))}),`,
+      );
     }
     lines.push(']');
     return lines.join('\n') + '\n';
