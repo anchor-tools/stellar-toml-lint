@@ -1,3 +1,8 @@
+import { MicaComplianceValidator } from './micaValidator.js';
+import { LeiComplianceVerifier } from './leiVerifier.js';
+import { Iso4217CurrencyValidator } from './iso4217Validator.js';
+import { Iso20022MappingVerifier } from './iso20022Verifier.js';
+import type { Iso20022Options } from './iso20022Verifier.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { parse as parseToml } from 'smol-toml';
 import { DataResidencyAuditor } from './dataResidencyAuditor.js';
@@ -13,6 +18,10 @@ import type { LotMethod } from './taxReconciliationValidator.js';
 import { record, text, timestamp } from './common.js';
 
 export const COMPLIANCE_COMMANDS = new Set([
+  'audit-mica',
+  'verify-lei',
+  'verify-iso4217',
+  'verify-iso20022',
   'audit-data-residency',
   'verify-redemption-sla',
   'audit-sanctions-cadence',
@@ -23,6 +32,12 @@ export const COMPLIANCE_COMMANDS = new Set([
   'pol',
 ]);
 export const COMPLIANCE_USAGE = `COMPLIANCE COMMANDS (JSON output; opt-in)
+  audit-mica <stellar.toml> [--online] [--format json|markdown] [--at <timestamp>]
+  verify-lei --lei <20-character LEI> [--online] [--gleif <record.json>]
+             [--toml <stellar.toml>] [--at <timestamp>]
+  verify-iso4217 <stellar.toml> [--quotes <SEP-38-fixtures.json>]
+  verify-iso20022 --xml <message.xml> [--toml <stellar.toml>]
+                 [--rounding-policy reject|floor|half-even]
   audit-data-residency --domain <domain> [--geoip <ip-country-map.json>]
                        Or --file <stellar.toml>; optional --aml-minimum <P5Y>
   verify-redemption-sla --file <schedule.json> [--at <ISO timestamp>]
@@ -75,6 +90,82 @@ export async function runComplianceCommand(command: string, argv: string[]): Pro
   if (argv.includes('--help')) {
     process.stdout.write(COMPLIANCE_USAGE);
     return 0;
+  }
+  if (command === 'audit-mica' || command === 'verify-iso4217') {
+    const positional = argv[0] !== undefined && !argv[0].startsWith('--') ? argv[0] : undefined;
+    const args = flags(
+      positional === undefined ? argv : argv.slice(1),
+      ['--file', '--format', '--at', '--quotes'],
+      ['--online'],
+    );
+    if (positional !== undefined && args.has('--file'))
+      throw new Error('Provide a positional file or --file, not both');
+    const path = positional ?? required(args, '--file');
+    const document = parseToml(await readFile(path, 'utf8'));
+    if (command === 'audit-mica') {
+      if (args.has('--quotes')) throw new Error('--quotes belongs to verify-iso4217');
+      const format = args.get('--format') ?? 'json';
+      if (format !== 'json' && format !== 'markdown')
+        throw new Error('--format must be json or markdown');
+      const at = args.get('--at');
+      const time = at === undefined ? undefined : timestamp(at);
+      const validator = new MicaComplianceValidator({
+        online: args.has('--online'),
+        now: time === undefined ? undefined : () => time,
+      });
+      const result = await validator.validate(document);
+      if (format === 'markdown') process.stdout.write(validator.toMarkdown(result));
+      else output(result);
+      return result.ok ? 0 : 1;
+    }
+    if (args.has('--online') || args.has('--at') || args.has('--format'))
+      throw new Error('verify-iso4217 is an offline JSON command');
+    const identifiers = new Set<string>();
+    const collect = (value: unknown, depth = 0): void => {
+      if (depth > 64) throw new Error('Quote fixture nesting exceeds 64 levels');
+      if (typeof value === 'string') {
+        if (value.startsWith('iso4217:')) identifiers.add(value);
+      } else if (Array.isArray(value)) value.forEach((item) => collect(item, depth + 1));
+      else if (typeof value === 'object' && value !== null)
+        Object.values(record(value)).forEach((item) => collect(item, depth + 1));
+    };
+    const quotes = args.get('--quotes');
+    if (quotes !== undefined) collect(await jsonFile(quotes));
+    const result = new Iso4217CurrencyValidator().validate(document, [...identifiers]);
+    output({ ...result, quoteIdentifiersChecked: [...identifiers] });
+    return result.ok ? 0 : 1;
+  }
+  if (command === 'verify-lei') {
+    const args = flags(argv, ['--lei', '--gleif', '--toml', '--at'], ['--online']);
+    const at = args.get('--at'),
+      fixture = args.get('--gleif'),
+      toml = args.get('--toml');
+    const time = at === undefined ? undefined : timestamp(at);
+    const result = await new LeiComplianceVerifier({
+      now: time === undefined ? undefined : () => time,
+    }).verify(required(args, '--lei'), {
+      online: args.has('--online'),
+      gleifRecord: fixture === undefined ? undefined : await jsonFile(fixture),
+      documentation:
+        toml === undefined
+          ? undefined
+          : record(parseToml(await readFile(toml, 'utf8'))).DOCUMENTATION,
+    });
+    output(result);
+    return result.ok ? 0 : 1;
+  }
+  if (command === 'verify-iso20022') {
+    const args = flags(argv, ['--xml', '--toml', '--rounding-policy']);
+    const toml = args.get('--toml');
+    const options: Iso20022Options = {
+      roundingPolicy: args.get('--rounding-policy') as Iso20022Options['roundingPolicy'],
+      stellarToml: toml === undefined ? undefined : parseToml(await readFile(toml, 'utf8')),
+    };
+    const result = new Iso20022MappingVerifier(options).verify(
+      await readFile(required(args, '--xml'), 'utf8'),
+    );
+    output(result);
+    return result.ok ? 0 : 1;
   }
   if (command === 'pol') {
     const [action, ...rest] = argv;

@@ -7,6 +7,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Add opt-in MiCA technical readiness, exact LEI/GLEIF verification, dated offline ISO 4217 validation and secure pacs.008/camt.053 memo mapping, with four CLI commands and package exports. No legal certification or transaction submission is implied.
+
 ### Added
 
 - `SorobanPasskeyVerifier` and `verify-passkey` command: parses WebAuthn `authenticatorData`,
