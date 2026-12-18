@@ -261,6 +261,10 @@ import {
   formatAnchorPlatformYaml,
 } from './generators/anchor-platform.js';
 import { generateOpenApiSpec } from './generators/openapi.js';
+import { generateGraphqlSchema } from './generators/graphql.js';
+import { generateProtobuf } from './generators/protobuf.js';
+import { generateSdkStubs } from './generators/sdkStubs.js';
+import { generateAsyncApi } from './generators/asyncapi.js';
 import { generateDiagram, type GraphFormat } from './generators/diagram.js';
 import { deliverWebhooks, isSupportedWebhookUrl } from './reporters/webhook.js';
 import { runHealthCheck, formatHealthCheckTable } from './health-check.js';
@@ -4113,6 +4117,10 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'ci-scorecard') return ciScorecardCommand(argv.slice(1));
   if (argv[0] === 'generate-terraform') return generateTerraformCommand(argv.slice(1));
   if (argv[0] === 'generate-collection') return generateCollectionCommand(argv.slice(1));
+  if (argv[0] === 'generate-graphql') return generateGraphqlCommand(argv.slice(1));
+  if (argv[0] === 'generate-proto') return generateProtoCommand(argv.slice(1));
+  if (argv[0] === 'generate-sdk') return generateSdkCommand(argv.slice(1));
+  if (argv[0] === 'generate-asyncapi') return generateAsyncapiCommand(argv.slice(1));
   if (argv[0] === 'verify-deeplinks') return verifyDeepLinksCommand(argv.slice(1));
   if (argv.includes('--serve-rpc')) return serveRpcCommand(argv);
   if (argv[0] === 'audit-validator-rotation') return auditValidatorRotationCommand(argv.slice(1));
@@ -6441,6 +6449,125 @@ async function monitorSponsor(argv: string[]): Promise<number> {
     process.stderr.write(`Error monitoring sponsor account: ${message(error)}\n`);
     return 2;
   }
+}
+
+async function generateGraphqlCommand(args: string[]): Promise<number> {
+  let tomlPath: string | undefined;
+  let outPath: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--out' && args[i + 1]) outPath = args[++i];
+    else if (!arg.startsWith('-') && !tomlPath) tomlPath = arg;
+  }
+  if (!tomlPath) {
+    process.stderr.write('Usage: stellar-toml-lint generate-graphql <stellar.toml> [--out <schema.graphql>]\n');
+    return 2;
+  }
+  const source = await readFile(tomlPath, 'utf8');
+  const { parse } = await import('smol-toml');
+  const doc = parse(source) as Record<string, unknown>;
+  const result = generateGraphqlSchema(doc);
+  if (outPath) {
+    await mkdir(dirname(resolve(outPath)), { recursive: true });
+    await writeFile(outPath, result, 'utf8');
+    process.stdout.write(`Wrote GraphQL SDL to ${outPath}\n`);
+  } else {
+    process.stdout.write(result);
+  }
+  return 0;
+}
+
+async function generateProtoCommand(args: string[]): Promise<number> {
+  let tomlPath: string | undefined;
+  let packageName: string | undefined;
+  let outPath: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--package' && args[i + 1]) packageName = args[++i];
+    else if (arg === '--out' && args[i + 1]) outPath = args[++i];
+    else if (!arg.startsWith('-') && !tomlPath) tomlPath = arg;
+  }
+  let doc: Record<string, unknown> = {};
+  if (tomlPath) {
+    const source = await readFile(tomlPath, 'utf8');
+    const { parse } = await import('smol-toml');
+    doc = parse(source) as Record<string, unknown>;
+  }
+  const result = generateProtobuf(doc, packageName);
+  if (outPath) {
+    await mkdir(dirname(resolve(outPath)), { recursive: true });
+    await writeFile(outPath, result, 'utf8');
+    process.stdout.write(`Wrote Protobuf definition to ${outPath}\n`);
+  } else {
+    process.stdout.write(result);
+  }
+  return 0;
+}
+
+async function generateSdkCommand(args: string[]): Promise<number> {
+  let tomlPath: string | undefined;
+  let lang = 'ts';
+  let outPath: string | undefined;
+  let force = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--lang' && args[i + 1]) lang = args[++i]!;
+    else if (arg === '--out' && args[i + 1]) outPath = args[++i];
+    else if (arg === '--force') force = true;
+    else if (!arg.startsWith('-') && !tomlPath) tomlPath = arg;
+  }
+  if (!tomlPath) {
+    process.stderr.write('Usage: stellar-toml-lint generate-sdk <stellar.toml> --lang ts|go|rust|python [--out <file>] [--force]\n');
+    return 2;
+  }
+  const source = await readFile(tomlPath, 'utf8');
+  const { parse } = await import('smol-toml');
+  const doc = parse(source) as Record<string, unknown>;
+  let result: string;
+  try {
+    result = generateSdkStubs(doc, lang, force);
+  } catch (e) {
+    process.stderr.write(`${(e as Error).message}\n`);
+    return 1;
+  }
+  if (outPath) {
+    await mkdir(dirname(resolve(outPath)), { recursive: true });
+    await writeFile(outPath, result, 'utf8');
+    process.stdout.write(`Wrote ${lang} SDK stubs to ${outPath}\n`);
+  } else {
+    process.stdout.write(result);
+  }
+  return 0;
+}
+
+async function generateAsyncapiCommand(args: string[]): Promise<number> {
+  let tomlPath: string | undefined;
+  let format: 'yaml' | 'json' = 'yaml';
+  let outPath: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--format' && args[i + 1]) {
+      const v = args[++i]!;
+      if (v === 'json' || v === 'yaml') format = v;
+    } else if (arg === '--out' && args[i + 1]) outPath = args[++i];
+    else if (!arg.startsWith('-') && !tomlPath) tomlPath = arg;
+  }
+  if (!tomlPath) {
+    process.stderr.write('Usage: stellar-toml-lint generate-asyncapi <stellar.toml> [--format json|yaml] [--out <file>]\n');
+    return 2;
+  }
+  const source = await readFile(tomlPath, 'utf8');
+  const { parse } = await import('smol-toml');
+  const doc = parse(source) as Record<string, unknown>;
+  const result = generateAsyncApi(doc, format);
+  if (outPath) {
+    await mkdir(dirname(resolve(outPath)), { recursive: true });
+    await writeFile(outPath, result, 'utf8');
+    process.stdout.write(`Wrote AsyncAPI (${format}) to ${outPath}\n`);
+  } else {
+    process.stdout.write(result);
+  }
+  return 0;
 }
 
 main(process.argv.slice(2))
