@@ -76,8 +76,12 @@ export function parseExactDecimal(input: unknown): ExactDecimal {
   const negative = match[1] === '-';
   const intPart = match[2]!;
   let fracPart = match[3] ?? '';
-  // Strip trailing fractional zeros to obtain exact minimal scale.
-  fracPart = fracPart.replace(/0+$/, '');
+  // Strip trailing fractional zeros to obtain exact minimal scale (O(n), avoids regex backtracking).
+  let fracEnd = fracPart.length;
+  while (fracEnd > 0 && fracPart.charCodeAt(fracEnd - 1) === 48) {
+    fracEnd -= 1;
+  }
+  fracPart = fracPart.slice(0, fracEnd);
   const scale = fracPart.length;
   const combined = (intPart + fracPart).replace(/^0+(?=\d)/, '');
   const magnitude = BigInt(combined);
