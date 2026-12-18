@@ -1,16 +1,25 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { parse as parseToml } from 'smol-toml';
 import { DataResidencyAuditor } from './dataResidencyAuditor.js';
+import { FeeBoundaryAnalyzer } from './feeBoundaryAnalyzer.js';
+import { IbanBicValidator } from './ibanBicValidator.js';
+import { JurisdictionPolicyValidator } from './jurisdictionValidator.js';
 import { MerkleSumLiabilityEngine } from './merkleSumEngine.js';
 import type { LiabilityReserveTotal } from './merkleSumEngine.js';
 import { RedemptionSlaCalendarValidator } from './redemptionCalendarValidator.js';
 import { SanctionsRefreshCadenceChecker } from './sanctionsCadenceChecker.js';
+import { LOT_METHODS, TaxReconciliationValidator } from './taxReconciliationValidator.js';
+import type { LotMethod } from './taxReconciliationValidator.js';
 import { record, text, timestamp } from './common.js';
 
 export const COMPLIANCE_COMMANDS = new Set([
   'audit-data-residency',
   'verify-redemption-sla',
   'audit-sanctions-cadence',
+  'verify-jurisdictions',
+  'audit-fee-bounds',
+  'verify-bank-id',
+  'audit-tax-export',
   'pol',
 ]);
 export const COMPLIANCE_USAGE = `COMPLIANCE COMMANDS (JSON output; opt-in)
@@ -19,15 +28,29 @@ export const COMPLIANCE_USAGE = `COMPLIANCE COMMANDS (JSON output; opt-in)
   verify-redemption-sla --file <schedule.json> [--at <ISO timestamp>]
   audit-sanctions-cadence --file <policy.json> [--at <ISO timestamp>]
                          [--max-refresh-hours <hours>]
+  verify-jurisdictions --file <config.json> [--strict]
+  audit-fee-bounds --file <info.json>
+  verify-bank-id [--iban <iban>] [--bic <bic>] [--schema <schema.json>]
+  audit-tax-export --file <ledger.json|ledger.csv> [--method FIFO|LIFO|HIFO|SPEC_ID]
+                   [--toml <stellar.toml>]
   pol build --liabilities <file.json> --signing-key <ed25519-private.pem> [--out <file>]
   pol verify --receipt <receipt.json> --public-key <trusted-public.pem>
              --reserves <independent-totals.json>
 `;
 
-function flags(argv: string[], allowed: readonly string[]): Map<string, string> {
+function flags(
+  argv: string[],
+  allowed: readonly string[],
+  booleanAllowed: readonly string[] = [],
+): Map<string, string> {
   const result = new Map<string, string>();
   for (let i = 0; i < argv.length; i++) {
     const name = argv[i]!;
+    if (booleanAllowed.includes(name)) {
+      if (result.has(name)) throw new Error(`Duplicate option ${name}`);
+      result.set(name, 'true');
+      continue;
+    }
     if (!allowed.includes(name)) throw new Error(`Unknown option "${name}"`);
     const value = argv[++i];
     if (!value || value.startsWith('--')) throw new Error(`${name} requires a value`);
@@ -159,6 +182,76 @@ export async function runComplianceCommand(command: string, argv: string[]): Pro
           : async (ip) => (typeof mapping[ip] === 'string' ? mapping[ip] : null),
     });
     const result = await auditor.audit(parseToml(source));
+    output(result);
+    return result.ok ? 0 : 1;
+  }
+  if (command === 'verify-jurisdictions') {
+    const args = flags(argv, ['--file'], ['--strict']);
+    const input = await jsonFile(required(args, '--file'));
+    const validator = new JurisdictionPolicyValidator({
+      strictCompliance: args.has('--strict'),
+    });
+    const result = validator.validate(input);
+    output(result);
+    return result.ok ? 0 : 1;
+  }
+  if (command === 'audit-fee-bounds') {
+    const args = flags(argv, ['--file']);
+    const filePath = required(args, '--file');
+    const rawText = await readFile(filePath, 'utf8');
+    const input: unknown = filePath.toLowerCase().endsWith('.toml')
+      ? parseToml(rawText)
+      : (JSON.parse(rawText) as unknown);
+    const analyzer = new FeeBoundaryAnalyzer();
+    const result = analyzer.analyze(input);
+    output(result);
+    return result.ok ? 0 : 1;
+  }
+  if (command === 'verify-bank-id') {
+    const args = flags(argv, ['--iban', '--bic', '--schema']);
+    const iban = args.get('--iban');
+    const bic = args.get('--bic');
+    const schemaPath = args.get('--schema');
+    if (iban === undefined && bic === undefined && schemaPath === undefined) {
+      throw new Error('Provide at least one of --iban, --bic, or --schema');
+    }
+    const validator = new IbanBicValidator();
+    const ibanResult = iban !== undefined ? validator.validateIban(iban) : undefined;
+    const bicResult = bic !== undefined ? validator.validateBic(bic) : undefined;
+    const schemaResult =
+      schemaPath !== undefined
+        ? validator.auditWithdrawalSchema(await jsonFile(schemaPath))
+        : undefined;
+    const ok = (ibanResult?.ok ?? true) && (bicResult?.ok ?? true) && (schemaResult?.ok ?? true);
+    output({
+      ok,
+      ...(ibanResult ? { iban: ibanResult } : {}),
+      ...(bicResult ? { bic: bicResult } : {}),
+      ...(schemaResult ? { schema: schemaResult } : {}),
+    });
+    return ok ? 0 : 1;
+  }
+  if (command === 'audit-tax-export') {
+    const args = flags(argv, ['--file', '--method', '--toml']);
+    const filePath = required(args, '--file');
+    const methodRaw = (args.get('--method') ?? 'FIFO').toUpperCase();
+    if (!LOT_METHODS.includes(methodRaw as LotMethod)) {
+      throw new Error(`Invalid --method "${methodRaw}"; expected one of ${LOT_METHODS.join(', ')}`);
+    }
+    const tomlPath = args.get('--toml');
+    const stellarToml =
+      tomlPath !== undefined
+        ? (parseToml(await readFile(tomlPath, 'utf8')) as Record<string, unknown>)
+        : undefined;
+    const rawText = await readFile(filePath, 'utf8');
+    const input: unknown = filePath.toLowerCase().endsWith('.csv')
+      ? rawText
+      : (JSON.parse(rawText) as unknown);
+    const validator = new TaxReconciliationValidator({
+      method: methodRaw as LotMethod,
+      stellarToml,
+    });
+    const result = validator.validate(input);
     output(result);
     return result.ok ? 0 : 1;
   }
