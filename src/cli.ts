@@ -261,10 +261,18 @@ import {
   formatAnchorPlatformYaml,
 } from './generators/anchor-platform.js';
 import { generateOpenApiSpec } from './generators/openapi.js';
+import { generateGraphqlSchema } from './generators/graphql.js';
+import { generateProtobuf } from './generators/protobuf.js';
+import { generateSdkStubs } from './generators/sdkStubs.js';
+import { generateAsyncApi } from './generators/asyncapi.js';
 import { generateDiagram, type GraphFormat } from './generators/diagram.js';
 import { deliverWebhooks, isSupportedWebhookUrl } from './reporters/webhook.js';
 import { runHealthCheck, formatHealthCheckTable } from './health-check.js';
 import { runDashboard, supportsDashboard } from './ui/dashboard.js';
+import { runClockSkewCli } from './resilience/clockSkewAuditor.js';
+import { runIdempotencyCli } from './resilience/idempotencyKeyVerifier.js';
+import { runGenerateSbomCli } from './supply-chain/sbomGenerator.js';
+import { runSriCli } from './supply-chain/sriVerifier.js';
 import { loadPolicy, validatePolicy, evaluatePolicy } from './policy/engine.js';
 import { createFixtureFetch } from './mock-fixtures.js';
 import { runLspServer } from './lsp/server.js';
@@ -453,6 +461,14 @@ USAGE
                                          passes the pattern through instead of
                                          expanding it (or failing to)
   stellar-toml-lint --domain <domain>    Fetch and lint https://<domain>/.well-known/stellar.toml
+  stellar-toml-lint audit-clock-skew --domain <domain>
+                                         Audit server clock drift and SEP-10 windows
+  stellar-toml-lint audit-idempotency --url <url> [--sandbox]
+                                         Verify POST Idempotency-Key behavior
+  stellar-toml-lint generate-sbom --format cyclonedx|spdx [--out <file.json>]
+                                         Emit a CycloneDX 1.5 or SPDX 2.3 SBOM
+  stellar-toml-lint audit-sri --url <interactive_url>
+                                         Verify Subresource Integrity on SEP-24 assets
   cat stellar.toml | stellar-toml-lint - Lint stdin
   stellar-toml-lint --sort-keys [file...]
                                          Reorder table keys into canonical order
@@ -956,6 +972,15 @@ const SUBCOMMANDS = new Set([
   'export-ddl',
   'leaderboard',
   'attest',
+  'precompute-contract-id',
+  'decode-trace',
+  'audit-storage-keys',
+  'audit-timelock',
+  'audit-vault-inflation',
+  'audit-paymaster',
+  'audit-scval',
+  'audit-oracle-median',
+  'plan-restore',
   ...SUPPLY_CHAIN_COMMANDS,
 ]);
 
@@ -4008,6 +4033,20 @@ async function ciScorecardCommand(args: string[]): Promise<number> {
 }
 
 async function main(argv: string[]): Promise<number> {
+  if (argv[0] === '--mcp') {
+    const { StellarTomlMcpServer } = await import('./mcp/server.js');
+    const server = new StellarTomlMcpServer();
+    server.start();
+    await new Promise<void>((resolveClose) => {
+      process.stdin.on('end', () => resolveClose());
+      process.stdin.resume();
+    });
+    return 0;
+  }
+  if (argv[0] === 'audit-clock-skew') return runClockSkewCli(argv.slice(1));
+  if (argv[0] === 'audit-idempotency') return runIdempotencyCli(argv.slice(1));
+  if (argv[0] === 'generate-sbom') return runGenerateSbomCli(argv.slice(1));
+  if (argv[0] === 'audit-sri') return runSriCli(argv.slice(1));
   if (argv[0] !== undefined && AUDIT_COMMANDS.has(argv[0])) {
     return runAuditCommand(argv);
   }
@@ -4111,6 +4150,10 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'ci-scorecard') return ciScorecardCommand(argv.slice(1));
   if (argv[0] === 'generate-terraform') return generateTerraformCommand(argv.slice(1));
   if (argv[0] === 'generate-collection') return generateCollectionCommand(argv.slice(1));
+  if (argv[0] === 'generate-graphql') return generateGraphqlCommand(argv.slice(1));
+  if (argv[0] === 'generate-proto') return generateProtoCommand(argv.slice(1));
+  if (argv[0] === 'generate-sdk') return generateSdkCommand(argv.slice(1));
+  if (argv[0] === 'generate-asyncapi') return generateAsyncapiCommand(argv.slice(1));
   if (argv[0] === 'verify-deeplinks') return verifyDeepLinksCommand(argv.slice(1));
   if (argv.includes('--serve-rpc')) return serveRpcCommand(argv);
   if (argv[0] === 'audit-validator-rotation') return auditValidatorRotationCommand(argv.slice(1));
@@ -5582,6 +5625,348 @@ async function runSubcommand(command: string, argv: string[]): Promise<number> {
       return runLeaderboardSubcommand(argv);
     case 'attest':
       return runAttestSubcommand(argv);
+    case 'precompute-contract-id': {
+      const { ContractAddressPrecomputeVerifier, assetFromParts } =
+        await import('./soroban/addressPrecomputeVerifier.js');
+      const args = parseSubcommandArgs(argv, [
+        '--deployer',
+        '--salt',
+        '--network',
+        '--constructor-args-xdr',
+        '--asset',
+        '--issuer',
+      ]);
+      const verifier = new ContractAddressPrecomputeVerifier();
+      const network = args.values.get('--network') ?? 'public';
+      const assetCode = args.values.get('--asset');
+      if (assetCode !== undefined) {
+        const asset = assetFromParts(assetCode, args.values.get('--issuer'));
+        if (asset === undefined) throw new Error('Invalid --asset/--issuer pair.');
+        process.stdout.write(`${verifier.precomputeAsset(asset, network)}\n`);
+        return 0;
+      }
+      const deployer = args.values.get('--deployer');
+      const salt = args.values.get('--salt');
+      if (deployer === undefined || salt === undefined) {
+        throw new Error('Provide --deployer and --salt (or --asset).');
+      }
+      const result = verifier.precomputeAddress({
+        networkPassphrase: network,
+        deployer,
+        saltHex: salt,
+        ...(args.values.get('--constructor-args-xdr') !== undefined
+          ? { constructorArgsXdr: args.values.get('--constructor-args-xdr') as string }
+          : {}),
+      });
+      process.stdout.write(
+        JSON.stringify(
+          result,
+          (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+          2,
+        ) + '\n',
+      );
+      return 0;
+    }
+    case 'decode-trace': {
+      const { decodeTrace, renderTraceText, reportToJson } =
+        await import('./soroban/diagnosticTraceDecoder.js');
+      const args = parseSubcommandArgs(argv, ['--events', '--spec'], ['--json']);
+      const eventsFile = args.values.get('--events');
+      if (eventsFile === undefined) throw new Error('Provide --events <file.json>.');
+      const raw = JSON.parse(await readFile(eventsFile, 'utf8')) as unknown;
+      const events = Array.isArray(raw)
+        ? (raw as string[])
+        : Array.isArray((raw as { events?: unknown }).events)
+          ? (raw as { events: string[] }).events
+          : Array.isArray((raw as { diagnosticEvents?: unknown }).diagnosticEvents)
+            ? (raw as { diagnosticEvents: string[] }).diagnosticEvents
+            : undefined;
+      if (events === undefined)
+        throw new Error('Events file must contain an array of base64 DiagnosticEvent XDR.');
+      const specPath = args.values.get('--spec');
+      const specWasm = specPath === undefined ? undefined : await readFile(specPath);
+      const report = decodeTrace(events, {
+        ...(specWasm !== undefined ? { specWasm } : {}),
+      });
+      if (args.booleans.has('--json')) {
+        process.stdout.write(JSON.stringify(reportToJson(report), null, 2) + '\n');
+      } else {
+        process.stdout.write(
+          renderTraceText(report, { color: process.env.NO_COLOR === undefined }) + '\n',
+        );
+      }
+      return report.failedLeaf !== undefined || report.errors.length > 0 ? 1 : 0;
+    }
+    case 'audit-storage-keys': {
+      const { analyzeEntryKeys, analyzeWasmStorageKeys, compareWasmStorageLayouts } =
+        await import('./soroban/storageNamespaceAnalyzer.js');
+      const args = parseSubcommandArgs(argv, ['--wasm', '--compare', '--keys'], ['--json']);
+      const wasmPath = args.values.get('--wasm');
+      const keysPath = args.values.get('--keys');
+      if (wasmPath === undefined && keysPath === undefined) {
+        throw new Error('Provide --wasm <file.wasm> or --keys <keys.json>.');
+      }
+      const output: Record<string, unknown> = {};
+      let hasFindings = false;
+      if (wasmPath !== undefined) {
+        const analysis = analyzeWasmStorageKeys(await readFile(wasmPath));
+        output.analysis = analysis;
+        hasFindings ||= !analysis.clean;
+        const comparePath = args.values.get('--compare');
+        if (comparePath !== undefined) {
+          const diff = compareWasmStorageLayouts(
+            await readFile(wasmPath),
+            await readFile(comparePath),
+          );
+          output.compare = diff;
+          hasFindings ||= !diff.compatible;
+        }
+      }
+      if (keysPath !== undefined) {
+        const raw = JSON.parse(await readFile(keysPath, 'utf8')) as unknown;
+        if (!Array.isArray(raw))
+          throw new Error('--keys file must contain a JSON array of entries.');
+        const { analysis } = analyzeEntryKeys(raw as Parameters<typeof analyzeEntryKeys>[0]);
+        output.keys = analysis;
+        hasFindings ||= !analysis.clean;
+      }
+      if (args.booleans.has('--json')) {
+        process.stdout.write(
+          JSON.stringify(
+            output,
+            (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+            2,
+          ) + '\n',
+        );
+      } else {
+        process.stdout.write(JSON.stringify(output, null, 2) + '\n');
+      }
+      return hasFindings ? 1 : 0;
+    }
+    case 'audit-timelock': {
+      const { auditTimelock } = await import('./soroban/timelockVerifier.js');
+      const args = parseSubcommandArgs(argv, ['--config', '--now'], ['--json']);
+      const configPath = args.values.get('--config');
+      if (configPath === undefined) throw new Error('Provide --config <timelock.json>.');
+      const config = JSON.parse(await readFile(configPath, 'utf8')) as Parameters<
+        typeof auditTimelock
+      >[0];
+      const now = args.values.get('--now');
+      const result = auditTimelock(config, now === undefined ? {} : { now: Number(now) });
+      const json = JSON.stringify(
+        result,
+        (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+        2,
+      );
+      if (args.booleans.has('--json')) process.stdout.write(json + '\n');
+      else {
+        process.stdout.write(
+          `Timelock audit: ${result.compliant ? 'compliant' : 'issues found'}\n`,
+        );
+        for (const diagnostic of result.diagnostics) {
+          process.stdout.write(`- [${diagnostic.severity}] ${diagnostic.message}\n`);
+        }
+        for (const timeline of result.timelines) {
+          process.stdout.write(
+            `- proposal ${timeline.id ?? timeline.hash.slice(0, 12)}: ${timeline.status}, executable in ${timeline.secondsUntilExecutable}s, expires in ${timeline.secondsUntilExpiry}s\n`,
+          );
+        }
+      }
+      return result.compliant ? 0 : 1;
+    }
+    case 'audit-vault-inflation': {
+      const { auditVaultInflation } = await import('./soroban/vaultInflationAuditor.js');
+      const args = parseSubcommandArgs(argv, ['--config'], ['--json']);
+      const configPath = args.values.get('--config');
+      if (configPath === undefined) throw new Error('Provide --config <vault-sim.json>.');
+      const config = JSON.parse(await readFile(configPath, 'utf8')) as Parameters<
+        typeof auditVaultInflation
+      >[0];
+      const result = auditVaultInflation(config);
+      const json = JSON.stringify(
+        result,
+        (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+        2,
+      );
+      if (args.booleans.has('--json')) process.stdout.write(json + '\n');
+      else {
+        process.stdout.write(
+          `Vault classification: ${result.classification} (safe: ${result.safe})\n`,
+        );
+        for (const diagnostic of result.diagnostics) {
+          process.stdout.write(`- [${diagnostic.severity}] ${diagnostic.message}\n`);
+        }
+        for (const step of result.remediation) process.stdout.write(`  remedy: ${step}\n`);
+      }
+      return result.safe ? 0 : 1;
+    }
+    case 'audit-paymaster': {
+      const { auditPaymaster } = await import('./soroban/paymasterVerifier.js');
+      const args = parseSubcommandArgs(argv, ['--policy', '--xdr', '--current-ledger'], ['--json']);
+      const policyPath = args.values.get('--policy');
+      if (policyPath === undefined) throw new Error('Provide --policy <policy.json>.');
+      const policy = JSON.parse(await readFile(policyPath, 'utf8')) as Parameters<
+        typeof auditPaymaster
+      >[0];
+      const xdrPath = args.values.get('--xdr');
+      const envelopeXdr = xdrPath === undefined ? undefined : await readFile(xdrPath, 'utf8');
+      const result = auditPaymaster(
+        policy,
+        envelopeXdr?.trim(),
+        Number(args.values.get('--current-ledger') ?? 0),
+      );
+      const json = JSON.stringify(
+        result,
+        (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+        2,
+      );
+      if (args.booleans.has('--json')) process.stdout.write(json + '\n');
+      else {
+        process.stdout.write(`Paymaster rating: ${result.rating} (safe: ${result.safe})\n`);
+        for (const invocation of result.invocations) {
+          process.stdout.write(`- invoke ${invocation.contractId}.${invocation.functionName}\n`);
+        }
+        for (const diagnostic of result.diagnostics) {
+          process.stdout.write(`- [${diagnostic.severity}] ${diagnostic.message}\n`);
+        }
+      }
+      return result.safe ? 0 : 1;
+    }
+    case 'audit-scval': {
+      const { scanScValXdr, scanResultDiagnostics } = await import('./soroban/scValDosGuard.js');
+      const args = parseSubcommandArgs(
+        argv,
+        ['--xdr', '--max-depth', '--max-nodes', '--max-bytes'],
+        ['--json'],
+      );
+      const xdrInput = args.values.get('--xdr');
+      if (xdrInput === undefined) throw new Error('Provide --xdr <base64>.');
+      const readPositive = (flag: string): number | undefined => {
+        const raw = args.values.get(flag);
+        if (raw === undefined) return undefined;
+        const value = Number(raw);
+        if (!Number.isInteger(value) || value <= 0) throw new Error(`Invalid ${flag} value.`);
+        return value;
+      };
+      const maxDepth = readPositive('--max-depth');
+      const maxNodes = readPositive('--max-nodes');
+      const maxBytes = readPositive('--max-bytes');
+      const result = scanScValXdr(xdrInput, {
+        ...(maxDepth !== undefined ? { maxDepth } : {}),
+        ...(maxNodes !== undefined ? { maxNodes } : {}),
+        ...(maxBytes !== undefined ? { maxBytes } : {}),
+      });
+      const diagnostics = scanResultDiagnostics(result);
+      if (args.booleans.has('--json')) {
+        process.stdout.write(JSON.stringify({ result, diagnostics }, null, 2) + '\n');
+      } else {
+        process.stdout.write(
+          `ScVal scan: ${result.safe ? 'safe' : 'unsafe'} (nodes ${result.nodeCount}, depth ${result.maxDepthSeen}, bytes ${result.bytes})\n`,
+        );
+        for (const finding of result.findings) {
+          process.stdout.write(`- ${finding.kind} at ${finding.offset}: ${finding.message}\n`);
+        }
+      }
+      return result.safe ? 0 : 1;
+    }
+    case 'audit-oracle-median': {
+      const { auditOracleMedianizer } = await import('./soroban/oracleMedianizerVerifier.js');
+      const args = parseSubcommandArgs(
+        argv,
+        ['--feeds', '--max-deviation-bps', '--min-quorum', '--now', '--heartbeat'],
+        ['--json'],
+      );
+      const feedsPath = args.values.get('--feeds');
+      if (feedsPath === undefined) throw new Error('Provide --feeds <snapshot.json>.');
+      const parsed = JSON.parse(await readFile(feedsPath, 'utf8')) as Record<string, unknown>;
+      const config = {
+        ...parsed,
+        ...(args.values.get('--max-deviation-bps') !== undefined
+          ? { maxDeviationBps: Number(args.values.get('--max-deviation-bps')) }
+          : {}),
+        ...(args.values.get('--min-quorum') !== undefined
+          ? { minQuorum: Number(args.values.get('--min-quorum')) }
+          : {}),
+        ...(args.values.get('--now') !== undefined
+          ? { now: Number(args.values.get('--now')) }
+          : {}),
+        ...(args.values.get('--heartbeat') !== undefined
+          ? { defaultHeartbeatSeconds: Number(args.values.get('--heartbeat')) }
+          : {}),
+      } as Parameters<typeof auditOracleMedianizer>[0];
+      const result = auditOracleMedianizer(config);
+      const json = JSON.stringify(
+        result,
+        (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+        2,
+      );
+      if (args.booleans.has('--json')) process.stdout.write(json + '\n');
+      else {
+        process.stdout.write(
+          `Oracle median: ${result.median} (active ${result.activeCount}/${result.totalCount}, quorum ${result.minQuorum}, met ${result.quorumMet})\n`,
+        );
+        for (const diagnostic of result.diagnostics) {
+          process.stdout.write(`- [${diagnostic.severity}] ${diagnostic.message}\n`);
+        }
+      }
+      return result.safe ? 0 : 1;
+    }
+    case 'plan-restore': {
+      const { RestoreFootprintPlanner } = await import('./soroban/restoreFootprintPlanner.js');
+      const args = parseSubcommandArgs(
+        argv,
+        [
+          '--keys',
+          '--max-entries',
+          '--max-bytes',
+          '--write-fee',
+          '--rent-per-byte',
+          '--base-fee',
+          '--format',
+        ],
+        [],
+      );
+      const keysPath = args.values.get('--keys');
+      if (keysPath === undefined) throw new Error('Provide --keys <archived.json>.');
+      const raw = JSON.parse(await readFile(keysPath, 'utf8')) as unknown;
+      const keys = Array.isArray(raw)
+        ? (raw as Parameters<InstanceType<typeof RestoreFootprintPlanner>['plan']>[0])
+        : ((raw as { keys?: Parameters<InstanceType<typeof RestoreFootprintPlanner>['plan']>[0] })
+            .keys ?? []);
+      if (!Array.isArray(keys))
+        throw new Error('Keys file must contain an array of LedgerKey entries.');
+      const planner = new RestoreFootprintPlanner({
+        ...(args.values.get('--max-entries') !== undefined
+          ? { maxEntriesPerBatch: Number(args.values.get('--max-entries')) }
+          : {}),
+        ...(args.values.get('--max-bytes') !== undefined
+          ? { maxWriteBytesPerBatch: Number(args.values.get('--max-bytes')) }
+          : {}),
+        ...(args.values.get('--write-fee') !== undefined
+          ? { writeLedgerEntryFeeStroops: args.values.get('--write-fee') as string }
+          : {}),
+        ...(args.values.get('--rent-per-byte') !== undefined
+          ? { rentPerByteStroops: args.values.get('--rent-per-byte') as string }
+          : {}),
+        ...(args.values.get('--base-fee') !== undefined
+          ? { baseFeeStroops: args.values.get('--base-fee') as string }
+          : {}),
+      });
+      const plan = planner.plan(keys);
+      const markdown = planner.toMarkdown(plan);
+      if (args.values.get('--format') === 'markdown') {
+        process.stdout.write(markdown + '\n');
+      } else {
+        process.stdout.write(
+          JSON.stringify(
+            { ...plan, markdown },
+            (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+            2,
+          ) + '\n',
+        );
+      }
+      return plan.withinLimits ? 0 : 1;
+    }
     default:
       if (SUPPLY_CHAIN_COMMANDS.has(command)) return runSupplyChainCommand(command, argv);
       throw new Error(`Unknown command "${command}".`);
@@ -6097,6 +6482,125 @@ async function monitorSponsor(argv: string[]): Promise<number> {
     process.stderr.write(`Error monitoring sponsor account: ${message(error)}\n`);
     return 2;
   }
+}
+
+async function generateGraphqlCommand(args: string[]): Promise<number> {
+  let tomlPath: string | undefined;
+  let outPath: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--out' && args[i + 1]) outPath = args[++i];
+    else if (!arg.startsWith('-') && !tomlPath) tomlPath = arg;
+  }
+  if (!tomlPath) {
+    process.stderr.write('Usage: stellar-toml-lint generate-graphql <stellar.toml> [--out <schema.graphql>]\n');
+    return 2;
+  }
+  const source = await readFile(tomlPath, 'utf8');
+  const { parse } = await import('smol-toml');
+  const doc = parse(source) as Record<string, unknown>;
+  const result = generateGraphqlSchema(doc);
+  if (outPath) {
+    await mkdir(dirname(resolve(outPath)), { recursive: true });
+    await writeFile(outPath, result, 'utf8');
+    process.stdout.write(`Wrote GraphQL SDL to ${outPath}\n`);
+  } else {
+    process.stdout.write(result);
+  }
+  return 0;
+}
+
+async function generateProtoCommand(args: string[]): Promise<number> {
+  let tomlPath: string | undefined;
+  let packageName: string | undefined;
+  let outPath: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--package' && args[i + 1]) packageName = args[++i];
+    else if (arg === '--out' && args[i + 1]) outPath = args[++i];
+    else if (!arg.startsWith('-') && !tomlPath) tomlPath = arg;
+  }
+  let doc: Record<string, unknown> = {};
+  if (tomlPath) {
+    const source = await readFile(tomlPath, 'utf8');
+    const { parse } = await import('smol-toml');
+    doc = parse(source) as Record<string, unknown>;
+  }
+  const result = generateProtobuf(doc, packageName);
+  if (outPath) {
+    await mkdir(dirname(resolve(outPath)), { recursive: true });
+    await writeFile(outPath, result, 'utf8');
+    process.stdout.write(`Wrote Protobuf definition to ${outPath}\n`);
+  } else {
+    process.stdout.write(result);
+  }
+  return 0;
+}
+
+async function generateSdkCommand(args: string[]): Promise<number> {
+  let tomlPath: string | undefined;
+  let lang = 'ts';
+  let outPath: string | undefined;
+  let force = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--lang' && args[i + 1]) lang = args[++i]!;
+    else if (arg === '--out' && args[i + 1]) outPath = args[++i];
+    else if (arg === '--force') force = true;
+    else if (!arg.startsWith('-') && !tomlPath) tomlPath = arg;
+  }
+  if (!tomlPath) {
+    process.stderr.write('Usage: stellar-toml-lint generate-sdk <stellar.toml> --lang ts|go|rust|python [--out <file>] [--force]\n');
+    return 2;
+  }
+  const source = await readFile(tomlPath, 'utf8');
+  const { parse } = await import('smol-toml');
+  const doc = parse(source) as Record<string, unknown>;
+  let result: string;
+  try {
+    result = generateSdkStubs(doc, lang, force);
+  } catch (e) {
+    process.stderr.write(`${(e as Error).message}\n`);
+    return 1;
+  }
+  if (outPath) {
+    await mkdir(dirname(resolve(outPath)), { recursive: true });
+    await writeFile(outPath, result, 'utf8');
+    process.stdout.write(`Wrote ${lang} SDK stubs to ${outPath}\n`);
+  } else {
+    process.stdout.write(result);
+  }
+  return 0;
+}
+
+async function generateAsyncapiCommand(args: string[]): Promise<number> {
+  let tomlPath: string | undefined;
+  let format: 'yaml' | 'json' = 'yaml';
+  let outPath: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--format' && args[i + 1]) {
+      const v = args[++i]!;
+      if (v === 'json' || v === 'yaml') format = v;
+    } else if (arg === '--out' && args[i + 1]) outPath = args[++i];
+    else if (!arg.startsWith('-') && !tomlPath) tomlPath = arg;
+  }
+  if (!tomlPath) {
+    process.stderr.write('Usage: stellar-toml-lint generate-asyncapi <stellar.toml> [--format json|yaml] [--out <file>]\n');
+    return 2;
+  }
+  const source = await readFile(tomlPath, 'utf8');
+  const { parse } = await import('smol-toml');
+  const doc = parse(source) as Record<string, unknown>;
+  const result = generateAsyncApi(doc, format);
+  if (outPath) {
+    await mkdir(dirname(resolve(outPath)), { recursive: true });
+    await writeFile(outPath, result, 'utf8');
+    process.stdout.write(`Wrote AsyncAPI (${format}) to ${outPath}\n`);
+  } else {
+    process.stdout.write(result);
+  }
+  return 0;
 }
 
 main(process.argv.slice(2))
