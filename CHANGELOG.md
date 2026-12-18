@@ -14,6 +14,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   home domain, the User Present and User Verified flags, the origin, the challenge binding to the
   Soroban `signature_payload`, the low-S form that `secp256r1_verify` requires, and the P-256
   signature over `authenticatorData || SHA-256(clientDataJSON)` with Node `crypto`.
+- `SorobanBlsBudgetEstimator` and `estimate-bls-budget` command: prices `bls12_381_*` host calls
+  (G1/G2 add, mul and MSM, multi-pairing check, map and hash to curve, subgroup checks and Fr
+  arithmetic) with the calibrated rs-soroban-env cost model, gives lower and upper CPU and memory
+  envelopes against the per-transaction limits, reads BLS imports from a contract's WASM import
+  table, and suggests batching pairings or trimming public inputs. Cost parameters and limits can
+  be overridden from JSON.
 - Opt-in compliance audits: KYC residency/retention matrices (`audit-data-residency`),
   signed uint128 Maxwell Merkle-sum receipts with offline verification (`pol build` / `pol verify`),
   timezone-aware redemption calendars (`verify-redemption-sla`), and screening provider/watchlist
