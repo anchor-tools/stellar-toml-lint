@@ -379,8 +379,10 @@ export class TomlTimelineForensics {
     const rawAbsFile = isAbsolute(filePath)
       ? filePath
       : resolve(options.cwd ?? process.cwd(), filePath);
-    const absFile = realpathSync(rawAbsFile);
-    const repoRoot = realpathSync(
+    // `native` resolves Windows short (8.3) names and junctions consistently,
+    // so the file and repository root compare equal across platforms.
+    const absFile = realpathSync.native(rawAbsFile);
+    const repoRoot = realpathSync.native(
       execFileSync('git', ['rev-parse', '--show-toplevel'], {
         cwd: options.cwd ?? dirname(absFile),
         encoding: 'utf8',

@@ -10,6 +10,45 @@
  * ```
  */
 export { lint, lintDomain } from './lint.js';
+export { DataResidencyAuditor } from './compliance/dataResidencyAuditor.js';
+export type {
+  DataResidencyOptions,
+  DataGovernanceMatrix,
+} from './compliance/dataResidencyAuditor.js';
+export {
+  MerkleSumLiabilityEngine,
+  MAX_LIABILITY_SUM,
+  horizonSupplyStroops,
+} from './compliance/merkleSumEngine.js';
+export type {
+  LiabilityLeaf,
+  MerkleSumNode,
+  SignedLiabilityRoot,
+  LiabilityReceipt,
+  LiabilityReserveTotal,
+  LiabilityVerificationOptions,
+  LiabilityVerification,
+} from './compliance/merkleSumEngine.js';
+export {
+  RedemptionSlaCalendarValidator,
+  railHolidays,
+} from './compliance/redemptionCalendarValidator.js';
+export type {
+  RedemptionSchedule,
+  RedemptionCalendarReport,
+  SettlementRail,
+} from './compliance/redemptionCalendarValidator.js';
+export {
+  SanctionsRefreshCadenceChecker,
+  SANCTIONS_WATCHLISTS,
+} from './compliance/sanctionsCadenceChecker.js';
+export type {
+  SanctionsCadenceOptions,
+  SanctionsAttestation,
+  SanctionsWatchlist,
+} from './compliance/sanctionsCadenceChecker.js';
+export { parseIsoDuration } from './compliance/common.js';
+export type { ComplianceFinding, IsoDuration } from './compliance/common.js';
 export {
   K8sIngressCertManagerAuditor,
   auditK8sManifests,
