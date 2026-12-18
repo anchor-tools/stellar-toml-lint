@@ -53,7 +53,7 @@ describe('estimate-bls-budget CLI', { timeout: 60_000 }, () => {
 
   it('rejects a missing workload and bad counts', () => {
     expect(run().status).not.toBe(0);
-    const bad = run('--pairings', '-2');
+    const bad = run('--pairings', 'two');
     expect(bad.status).not.toBe(0);
     expect(bad.stderr).toContain('--pairings must be a non-negative integer');
   });
