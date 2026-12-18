@@ -2127,3 +2127,28 @@ export {
   isSchemaFormat,
 } from './generators/typedConfigSchema.js';
 export type { DhallPackage, SchemaFormat } from './generators/typedConfigSchema.js';
+
+export { MicaComplianceValidator } from './compliance/micaValidator.js';
+export type {
+  MicaOptions,
+  MicaReadiness,
+  MicaCurrencyReadiness,
+  MicaClassification,
+} from './compliance/micaValidator.js';
+export { LeiComplianceVerifier, leiCheckDigits } from './compliance/leiVerifier.js';
+export type { LeiOptions, LeiEvidence, LeiVerification } from './compliance/leiVerifier.js';
+export { Iso4217CurrencyValidator } from './compliance/iso4217Validator.js';
+export type { Iso4217Validation } from './compliance/iso4217Validator.js';
+export {
+  ISO4217_ACTIVE,
+  ISO4217_WITHDRAWN,
+  ISO4217_REPLACEMENTS,
+  ISO4217_SNAPSHOT_DATE,
+} from './compliance/iso4217Data.js';
+export type { Iso4217Entry } from './compliance/iso4217Data.js';
+export { Iso20022MappingVerifier } from './compliance/iso20022Verifier.js';
+export type {
+  Iso20022Options,
+  Iso20022Result,
+  Iso20022Mapping,
+} from './compliance/iso20022Verifier.js';
