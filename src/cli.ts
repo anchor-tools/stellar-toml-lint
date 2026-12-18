@@ -8,7 +8,7 @@
  */
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { parse as parseToml } from 'smol-toml';
-import { createReadStream, watch } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync, watch } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import process from 'node:process';
@@ -338,6 +338,30 @@ import {
 } from './analytics/auditWarehouse.js';
 import { ColumnarAnalyticsExporter, type SqlDialect } from './analytics/columnarExporter.js';
 import {
+  CsvComplianceExporter,
+  parseColumnList,
+  type CsvTable,
+} from './analytics/csvComplianceExporter.js';
+import {
+  AccountMergeSimulator,
+  parseAccountSnapshot,
+  renderMergeReport,
+} from './classic/accountMergeSimulator.js';
+import {
+  BumpSequenceAnalyzer,
+  parseEnvelopeFile,
+  parseSequence,
+  resolveNetworkPassphrase,
+  type EnvelopeInput,
+} from './classic/bumpSequenceAnalyzer.js';
+import {
+  BUILTIN_TEMPLATES,
+  ReportTemplateEngine,
+  TemplateError,
+  isBuiltinTemplate,
+  renderReportTemplate,
+} from './reporters/templateEngine.js';
+import {
   EcosystemLeaderboardAggregator,
   type AnchorBatchInput,
   type PillarWeights,
@@ -361,10 +385,23 @@ type Format =
   | 'table-json'
   | 'syslog'
   | 'journald'
-  | 'columnar';
+  | 'columnar'
+  | 'csv'
+  | 'template';
+
+/** A report template chosen with `--template`, already checked for syntax errors. */
+interface ReportTemplate {
+  source: string;
+  escape?: (value: string) => string;
+}
 
 interface Cli {
   noSuggestions?: boolean;
+  /** `--columns`: which columns the CSV table has, in order. */
+  columns?: string[];
+  csvTable?: CsvTable;
+  csvBom?: boolean;
+  template?: ReportTemplate;
   paths: string[];
   domain?: string;
   format: Format;
@@ -546,6 +583,21 @@ USAGE
                               [--rpc-url <url>] [--format text|json]
                                          Parse a Soroban transaction envelope and
                                          render its authorization call tree
+  stellar-toml-lint simulate-merge --source <G...> --dest <G...> [--horizon <url>]
+                              [--source-snapshot <file>] [--dest-snapshot <file>]
+                              [--ledger <n>] [--format text|json]
+                                         Audit an AccountMergeOp before signing: the
+                                         blockers (sub-entries, sponsorships, flags,
+                                         destination) with their Horizon result codes
+                                         and an ordered cleanup plan. Exit 1 when the
+                                         account cannot be merged yet
+  stellar-toml-lint audit-bump-seq --current-seq <n> --bump-to <m> [--envelopes <glob|dir>]
+                              [--account <G...>] [--network public|testnet|futurenet|<passphrase>]
+                              [--format text|json]
+                                         Show what a BumpSequenceOp does: no-op or
+                                         backward bumps, int64 exhaustion, and which
+                                         pre-signed envelopes it invalidates, keeps, or
+                                         hits exactly on the boundary
   stellar-toml-lint audit-signature-replay --file <path.wasm> [--format text|json]
                                          Detect signature verification that lacks
                                          nonce, domain separation or expiration
@@ -626,6 +678,15 @@ OPTIONS
   -d, --domain <domain>   Domain serving the file. Enables CORS, content-type and
                           ORG_URL same-domain checks. Fetches unless files are given.
   -f, --format <fmt>      text (default), json, ndjson, sarif, github, junit, html,
+                          checkstyle, markdown (for GitHub step summaries),
+                          csv (RFC 4180, safe to open in Excel), syslog (RFC 5424),
+                          or journald (JSON lines for systemd)
+      --columns <list>    With --format csv: columns to write, in order, e.g.
+                          file,line,severity,rule,message
+      --csv-table <name>  With --format csv: diagnostics (default), assets, or validators
+      --csv-bom           With --format csv: start with a UTF-8 byte order mark (Excel)
+      --template <t>      Render each report with a Mustache template: a file path, or
+                          asciidoc, confluence, or slack for a built-in one
                           checkstyle, markdown, unix (Vim/Emacs errorformat),
                           table-json, syslog (RFC 5424), journald (JSON lines for systemd),
                           or columnar (Arrow JSON)
@@ -1855,6 +1916,181 @@ async function authTreeCommand(args: string[]): Promise<number> {
     process.stdout.write(
       json ? `${JSON.stringify(report, null, 2)}\n` : renderAuthTreeReport(report),
     );
+    return report.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/**
+ * `stellar-toml-lint simulate-merge --source <G...> --dest <G...> [--horizon <url>]
+ * [--source-snapshot <file>] [--dest-snapshot <file>] [--ledger <n>] [--format text|json]`
+ *
+ * Exit 0 when an AccountMergeOp would succeed now, 1 when it would not, 2 for a usage error or
+ * an account that cannot be read.
+ */
+async function simulateMergeCommand(args: string[]): Promise<number> {
+  let source: string | undefined;
+  let destination: string | undefined;
+  let sourceSnapshotPath: string | undefined;
+  let destSnapshotPath: string | undefined;
+  let horizon: string | undefined;
+  let ledger: string | undefined;
+  let json = false;
+
+  try {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--source') source = requireValue(args, ++i, arg);
+      else if (arg === '--dest' || arg === '--destination')
+        destination = requireValue(args, ++i, arg);
+      else if (arg === '--source-snapshot') sourceSnapshotPath = requireValue(args, ++i, arg);
+      else if (arg === '--dest-snapshot') destSnapshotPath = requireValue(args, ++i, arg);
+      else if (arg === '--horizon') horizon = requireValue(args, ++i, arg);
+      else if (arg === '--ledger') ledger = requireValue(args, ++i, arg);
+      else if (arg === '--json') json = true;
+      else if (arg === '--format') {
+        const format = requireValue(args, ++i, arg);
+        if (format !== 'text' && format !== 'json') {
+          process.stderr.write(`Unknown format ${format} for simulate-merge\n`);
+          return 2;
+        }
+        json = format === 'json';
+      } else {
+        process.stderr.write(`Unknown option ${arg} for simulate-merge\n`);
+        return 2;
+      }
+    }
+
+    if (source === undefined || destination === undefined) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint simulate-merge --source <G...> --dest <G...> [--horizon <url>] [--source-snapshot <file>] [--dest-snapshot <file>] [--ledger <n>] [--format text|json]\n',
+      );
+      return 2;
+    }
+    if (ledger !== undefined && !/^\d+$/.test(ledger)) {
+      process.stderr.write('--ledger must be a ledger sequence number\n');
+      return 2;
+    }
+
+    const readSnapshot = async (
+      path: string,
+    ): Promise<ReturnType<typeof parseAccountSnapshot> | null> => {
+      const raw: unknown = JSON.parse(await readFile(resolve(path), 'utf8'));
+      return raw === null ? null : parseAccountSnapshot(raw, path);
+    };
+    const sourceSnapshot =
+      sourceSnapshotPath !== undefined ? await readSnapshot(sourceSnapshotPath) : undefined;
+    if (sourceSnapshot === null)
+      throw new Error(`${sourceSnapshotPath}: the source account must exist`);
+    const destinationSnapshot =
+      destSnapshotPath !== undefined ? await readSnapshot(destSnapshotPath) : undefined;
+
+    const simulator = new AccountMergeSimulator(
+      horizon !== undefined ? { horizonUrl: horizon } : {},
+    );
+    const report = await simulator.run({
+      source,
+      destination,
+      ...(sourceSnapshot !== undefined ? { sourceSnapshot } : {}),
+      ...(destinationSnapshot !== undefined ? { destinationSnapshot } : {}),
+      ...(ledger !== undefined ? { ledgerSequence: BigInt(ledger) } : {}),
+    });
+    process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : renderMergeReport(report));
+    return report.mergeable ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/** Files whose envelopes an `--envelopes` argument names: a glob, a directory, or one file. */
+async function expandEnvelopePaths(pattern: string): Promise<string[]> {
+  if (hasMagic(pattern)) {
+    const matches = await expandGlob(pattern);
+    if (matches.length === 0) throw new Error(`No files matched "${pattern}".`);
+    return matches;
+  }
+  const info = await stat(resolve(pattern)).catch(() => undefined);
+  if (info === undefined) throw new Error(`Cannot read "${pattern}".`);
+  if (!info.isDirectory()) return [pattern];
+  const entries = await readdir(resolve(pattern), { withFileTypes: true });
+  const files = entries
+    .filter((e) => e.isFile() && !e.name.startsWith('.'))
+    .map((e) => join(pattern, e.name))
+    .sort();
+  if (files.length === 0) throw new Error(`The directory "${pattern}" holds no files.`);
+  return files;
+}
+
+/**
+ * `stellar-toml-lint audit-bump-seq --current-seq <n> --bump-to <m> [--envelopes <glob|dir>]
+ * [--account <G...>] [--network <name|passphrase>] [--warn-headroom <n>] [--format text|json]`
+ *
+ * Exit 0 when the bump is safe, 1 when it has an error finding (a no-op or backward bump, or
+ * one that exhausts the sequence space), 2 for a usage error.
+ */
+async function auditBumpSeqCommand(args: string[]): Promise<number> {
+  let currentSeq: string | undefined;
+  let bumpTo: string | undefined;
+  let account: string | undefined;
+  let network: string | undefined;
+  let warnHeadroom: string | undefined;
+  const patterns: string[] = [];
+  let json = false;
+
+  try {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      // Sequence numbers are read raw: a "-5" must fail as a bad number, not as a missing value.
+      if (arg === '--current-seq') currentSeq = args[++i];
+      else if (arg === '--bump-to') bumpTo = args[++i];
+      else if (arg === '--warn-headroom') warnHeadroom = requireValue(args, ++i, arg);
+      else if (arg === '--account') account = requireValue(args, ++i, arg);
+      else if (arg === '--network') network = requireValue(args, ++i, arg);
+      else if (arg === '--envelopes') patterns.push(requireValue(args, ++i, arg));
+      else if (arg === '--json') json = true;
+      else if (arg === '--format') {
+        const format = requireValue(args, ++i, arg);
+        if (format !== 'text' && format !== 'json') {
+          process.stderr.write(`Unknown format ${format} for audit-bump-seq\n`);
+          return 2;
+        }
+        json = format === 'json';
+      } else {
+        process.stderr.write(`Unknown option ${arg} for audit-bump-seq\n`);
+        return 2;
+      }
+    }
+
+    if (currentSeq === undefined || bumpTo === undefined) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint audit-bump-seq --current-seq <n> --bump-to <m> [--envelopes <glob|dir>] [--account <G...>] [--network public|testnet|futurenet|<passphrase>] [--format text|json]\n',
+      );
+      return 2;
+    }
+
+    const envelopes: EnvelopeInput[] = [];
+    for (const pattern of patterns) {
+      for (const path of await expandEnvelopePaths(pattern)) {
+        envelopes.push(...parseEnvelopeFile(path, await readFile(resolve(path), 'utf8')));
+      }
+    }
+
+    const analyzer = new BumpSequenceAnalyzer({
+      ...(network !== undefined ? { networkPassphrase: resolveNetworkPassphrase(network) } : {}),
+      ...(warnHeadroom !== undefined
+        ? { warnHeadroom: parseSequence('--warn-headroom', warnHeadroom) }
+        : {}),
+    });
+    const report = analyzer.analyze({
+      currentSeq,
+      bumpTo,
+      envelopes,
+      ...(account !== undefined ? { account } : {}),
+    });
+    process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : analyzer.render(report));
     return report.ok ? 0 : 1;
   } catch (error) {
     process.stderr.write(`${message(error)}\n`);
@@ -4136,6 +4372,8 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'aggregate-private') return aggregatePrivateCommand(argv.slice(1));
   if (argv[0] === 'audit-wasm-memory') return auditWasmMemory(argv.slice(1));
   if (argv[0] === 'auth-tree') return authTreeCommand(argv.slice(1));
+  if (argv[0] === 'simulate-merge') return simulateMergeCommand(argv.slice(1));
+  if (argv[0] === 'audit-bump-seq') return auditBumpSeqCommand(argv.slice(1));
   if (argv[0] === 'audit-signature-replay' || argv[0] === '--audit-signature-replay') {
     return auditSignatureReplayCommand(argv.slice(1));
   }
@@ -4797,11 +5035,22 @@ async function main(argv: string[]): Promise<number> {
         { color, ...(cli.quiet ? { filter: 'error' as const } : {}) },
       );
     } else if (!cli.exportApConfig) {
-      for (const { name, result, source } of results) {
-        const filtered = cli.quiet
+      const quietened = (result: LintResult): LintResult =>
+        cli.quiet
           ? { ...result, diagnostics: result.diagnostics.filter((d) => d.severity === 'error') }
           : result;
-        process.stdout.write(render(filtered, name, cli, color, source));
+      if (cli.format === 'csv') {
+        // One header and every file's rows, so the output is a single table.
+        process.stdout.write(
+          renderCsv(
+            results.map(({ name, result }) => ({ name, result: quietened(result) })),
+            cli,
+          ),
+        );
+      } else {
+        for (const { name, result, source } of results) {
+          process.stdout.write(render(quietened(result), name, cli, color, source));
+        }
       }
 
       // One line closing a multi-file run, so a CI log answers "did the whole
@@ -5056,6 +5305,16 @@ function render(
       ]);
       return `${JSON.stringify(arrow, null, 2)}\n`;
     }
+    case 'csv':
+      return renderCsv([{ name, result }], cli);
+    case 'template': {
+      const template = cli.template as ReportTemplate;
+      return renderReportTemplate(template.source, result, name, {
+        version: VERSION,
+        ...(cli.domain !== undefined ? { domain: cli.domain } : {}),
+        ...(template.escape !== undefined ? { escape: template.escape } : {}),
+      });
+    }
     case 'text':
       return formatText(result, {
         filename: name,
@@ -5248,7 +5507,36 @@ function parseArgs(argv: string[]): Cli | 'handled' {
             `Unknown format "${value}". Expected text, json, ndjson, sarif, github, junit, html, checkstyle, markdown, unix, table-json, syslog, journald, or columnar.`,
           );
         }
+        if (cli.template !== undefined) {
+          throw new Error('--format cannot be combined with --template.');
+        }
         cli.format = value;
+        break;
+      }
+
+      case '--columns':
+        cli.columns = parseColumnList(requireValue(argv, ++i, arg));
+        break;
+
+      case '--csv-table': {
+        const value = requireValue(argv, ++i, arg);
+        if (value !== 'diagnostics' && value !== 'assets' && value !== 'validators') {
+          throw new Error(
+            `Unknown CSV table "${value}". Expected diagnostics, assets, or validators.`,
+          );
+        }
+        cli.csvTable = value;
+        break;
+      }
+
+      case '--csv-bom':
+        cli.csvBom = true;
+        break;
+
+      case '--template': {
+        if (cli.format !== 'text') throw new Error('--template cannot be combined with --format.');
+        cli.template = loadReportTemplate(requireValue(argv, ++i, arg));
+        cli.format = 'template';
         break;
       }
 
@@ -5629,7 +5917,63 @@ function parseArgs(argv: string[]): Cli | 'handled' {
     cli.rules = { ...PRESETS[cli.preset].rules, ...cli.rules };
   }
 
+  if (cli.format === 'csv') {
+    // Fail on a bad column list now, with the other usage errors, not mid-run.
+    new CsvComplianceExporter().resolveColumns(cli.csvTable ?? 'diagnostics', cli.columns);
+  } else if (cli.columns !== undefined || cli.csvTable !== undefined || cli.csvBom === true) {
+    throw new Error('--columns, --csv-table and --csv-bom only apply with --format csv.');
+  }
+
   return cli;
+}
+
+/** Longest report template file read, in bytes. */
+const MAX_TEMPLATE_BYTES = 1_000_000;
+
+/**
+ * Resolves `--template`: a file wins over a built-in name, so a local `slack` file is used as
+ * written. The template is compiled here so a syntax error is reported as a usage error with
+ * its line and column, before any file is linted.
+ */
+function loadReportTemplate(value: string): ReportTemplate {
+  let template: ReportTemplate;
+  if (isBuiltinTemplate(value) && !existsSync(value)) {
+    const builtin = BUILTIN_TEMPLATES[value];
+    template = { source: builtin.source, escape: builtin.escape };
+  } else {
+    let size: number;
+    try {
+      size = statSync(value).size;
+    } catch {
+      throw new Error(
+        `Cannot read the template "${value}". Give a file path, or one of: ${Object.keys(BUILTIN_TEMPLATES).join(', ')}.`,
+      );
+    }
+    if (size > MAX_TEMPLATE_BYTES) {
+      throw new Error(`The template "${value}" is larger than ${MAX_TEMPLATE_BYTES} bytes.`);
+    }
+    template = { source: readFileSync(value, 'utf8') };
+  }
+  try {
+    new ReportTemplateEngine().compile(template.source);
+  } catch (error) {
+    if (error instanceof TemplateError) {
+      throw new Error(`${value}: ${error.message}`, { cause: error });
+    }
+    throw error;
+  }
+  return template;
+}
+
+function renderCsv(files: { name: string; result: LintResult }[], cli: Cli): string {
+  return new CsvComplianceExporter().export(
+    files.map(({ name, result }) => ({ file: name, result })),
+    {
+      table: cli.csvTable ?? 'diagnostics',
+      ...(cli.columns !== undefined ? { columns: cli.columns } : {}),
+      bom: cli.csvBom === true,
+    },
+  );
 }
 
 interface SubcommandArgs {
@@ -6345,7 +6689,8 @@ function isFormat(value: string): value is Format {
     value === 'table-json' ||
     value === 'syslog' ||
     value === 'journald' ||
-    value === 'columnar'
+    value === 'columnar' ||
+    value === 'csv'
   );
 }
 
