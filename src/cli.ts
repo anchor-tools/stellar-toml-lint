@@ -65,6 +65,18 @@ import {
 import { formatCiScorecard, formatEnvironmentScorecard } from './gitops/ciScorecard.js';
 import { VaultSecretEngineVerifier } from './gitops/vaultVerifier.js';
 import { checkCorsPreflight } from './network/cors-preflight.js';
+import { HarReplayEngine } from './network/harReplay.js';
+import { TomlInitWizard, isWizardProfile, WIZARD_PROFILES } from './init/wizard.js';
+import {
+  ObservabilityDashboardGenerator,
+  isDashboardTarget,
+  DASHBOARD_TARGETS,
+} from './generators/observabilityDashboards.js';
+import {
+  TypedConfigSchemaExporter,
+  isSchemaFormat,
+  SCHEMA_FORMATS,
+} from './generators/typedConfigSchema.js';
 import {
   formatCheckstyle,
   formatGithub,
@@ -77,8 +89,18 @@ import {
   formatSarif,
   formatSummary,
   formatSyslog,
+  formatTableJson,
   formatText,
+  formatUnixErrorformat,
 } from './reporters.js';
+import { applyFixes } from './fix.js';
+import { RuleExplainer } from './cli/ruleExplainer.js';
+import {
+  INTERACTIVE_TTY_GUIDANCE,
+  InteractiveFixReviewer,
+  assertInteractiveTTY,
+} from './cli/interactiveFixReviewer.js';
+import { RULE_CATEGORIES } from './cli/modernCompletions.js';
 import { expandGlob, hasMagic } from './glob.js';
 import { checkDisplayDecimals, rpcUrlFor } from './rules/display-decimals-audit.js';
 import { checkHorizon } from './rules/horizon-check.js';
@@ -335,6 +357,8 @@ type Format =
   | 'html'
   | 'checkstyle'
   | 'markdown'
+  | 'unix'
+  | 'table-json'
   | 'syslog'
   | 'journald'
   | 'columnar';
@@ -344,6 +368,12 @@ interface Cli {
   paths: string[];
   domain?: string;
   format: Format;
+  listRules?: boolean;
+  category?: string;
+  fixableOnly?: boolean;
+  explain?: string;
+  fix?: boolean;
+  fixInteractive?: boolean;
   healthCheck?: boolean;
   strict: boolean;
   watch?: boolean;
@@ -418,6 +448,8 @@ interface Cli {
   graphColorByProtocol?: boolean;
   policy?: string;
   mockFixtures?: string;
+  recordHar?: string;
+  replayHar?: string;
   lsp?: boolean;
   sortKeys?: boolean;
   dryRun?: boolean;
@@ -594,8 +626,9 @@ OPTIONS
   -d, --domain <domain>   Domain serving the file. Enables CORS, content-type and
                           ORG_URL same-domain checks. Fetches unless files are given.
   -f, --format <fmt>      text (default), json, ndjson, sarif, github, junit, html,
-                          checkstyle, markdown (for GitHub step summaries),
-                          syslog (RFC 5424), or journald (JSON lines for systemd)
+                          checkstyle, markdown, unix (Vim/Emacs errorformat),
+                          table-json, syslog (RFC 5424), journald (JSON lines for systemd),
+                          or columnar (Arrow JSON)
       --strict            Treat warnings as errors
       --max-warnings <n>  Fail if warnings exceed n
       --off <rule>        Disable a rule (repeatable)
@@ -817,7 +850,14 @@ OPTIONS
                           to stdout, for editor autocompletion via schema
                           associations
       --color / --no-color
-      --list-rules        Print every rule and exit
+      --list-rules [--category <cat>] [--fixable-only]
+                          Print every rule (or a filtered subset) and exit
+      --explain <rule-id> Explain one rule with severity, spec link, and
+                          invalid/valid examples; --format json|markdown
+                          renders machine-readable documentation
+      --fix               Apply every mechanically safe autofix in place
+      --fix-interactive   Review each autofix hunk before writing changes
+                          (requires an interactive terminal)
 
 test-kms-signer OPTIONS
   --key-id <id>       AWS KMS ARN, GCP Cloud KMS resource name, or Azure Key
@@ -835,7 +875,8 @@ test-kms-signer OPTIONS
                       Serve the Horizon audit from recorded JSON fixtures
   --json              Emit the report as JSON
 
-      --completion <sh>   Print a shell completion script for bash, zsh, or fish
+      --completion <sh>   Print a shell completion script for bash, zsh, fish,
+                          powershell, nushell, or elvish
                           (e.g. eval "$(stellar-toml-lint --completion zsh)")
   -v, --version
   -h, --help
@@ -4136,6 +4177,9 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'audit-dockerfile') return auditContainer(argv.slice(1));
   if (argv[0] === 'format') return formatCommand(argv.slice(1));
   if (argv[0] === 'diff') return diffCommand(argv.slice(1));
+  if (argv[0] === 'init') return initCommand(argv.slice(1));
+  if (argv[0] === 'generate-dashboards') return generateDashboardsCommand(argv.slice(1));
+  if (argv[0] === 'export-schema') return exportSchemaCommand(argv.slice(1));
   let cli: Cli;
   try {
     const parsed = parseArgs(argv);
@@ -4143,6 +4187,13 @@ async function main(argv: string[]): Promise<number> {
     cli = parsed;
   } catch (error) {
     process.stderr.write(`${message(error)}\n\nRun with --help for usage.\n`);
+    return 2;
+  }
+
+  if (cli.fix && cli.fixInteractive) {
+    process.stderr.write(
+      'Use either --fix or --fix-interactive, not both.\n\nRun with --help for usage.\n',
+    );
     return 2;
   }
 
@@ -4165,6 +4216,55 @@ async function main(argv: string[]): Promise<number> {
   }
 
   const color = cli.color ?? shouldUseColor();
+
+  if (cli.explain !== undefined) {
+    if (cli.format !== 'text' && cli.format !== 'json' && cli.format !== 'markdown') {
+      process.stderr.write(
+        `--explain supports --format text, json, or markdown, not "${cli.format}".\n`,
+      );
+      return 2;
+    }
+    try {
+      process.stdout.write(new RuleExplainer().explain(cli.explain, { format: cli.format, color }));
+    } catch (error) {
+      process.stderr.write(`${message(error)}\n`);
+      return 2;
+    }
+    return 0;
+  }
+
+  if (cli.listRules) {
+    const explainer = new RuleExplainer();
+    const options = {
+      ...(cli.category !== undefined ? { category: cli.category } : {}),
+      ...(cli.fixableOnly ? { fixableOnly: true } : {}),
+    };
+    if (cli.format === 'json') {
+      process.stdout.write(`${JSON.stringify(explainer.listDocs(options), null, 2)}\n`);
+    } else if (cli.format === 'markdown') {
+      const lines = explainer
+        .listDocs(options)
+        .map((doc) => `- \`${doc.id}\` (${doc.severity}) — ${doc.summary}`);
+      process.stdout.write(`${lines.join('\n')}\n`);
+    } else if (cli.format === 'text') {
+      process.stdout.write(explainer.list({ ...options, color }));
+    } else {
+      process.stderr.write(
+        `--list-rules supports --format text, json, or markdown, not "${cli.format}".\n`,
+      );
+      return 2;
+    }
+    return 0;
+  }
+
+  if (cli.fixInteractive) {
+    try {
+      assertInteractiveTTY(process.stdin, process.stdout);
+    } catch {
+      process.stderr.write(`${INTERACTIVE_TTY_GUIDANCE}\n`);
+      return 2;
+    }
+  }
 
   if (cli.sortKeys) return sortKeysCommand(cli, color);
   if (cli.detectOrphans || cli.pruneOrphaned) return orphanCommand(cli, color);
@@ -4214,16 +4314,26 @@ async function main(argv: string[]): Promise<number> {
     let strict = cli.strict;
     let maxWarnings = cli.maxWarnings;
 
+    let harRecorder: HarReplayEngine | undefined;
     try {
-      // Fixture mode replaces the transport for every network-bound check, so a
-      // hermetic run can never reach the internet by accident.
+      // Fixture / HAR replay mode replaces the transport for every network-bound
+      // check, so a hermetic run can never reach the internet by accident.
       const assetCache = process.env[ASSET_CACHE_ENV];
-      const fetchImpl =
-        cli.mockFixtures !== undefined
-          ? createFixtureFetch(cli.mockFixtures)
-          : assetCache
-            ? createAssetCacheFetch(fetch, resolve(assetCache))
-            : fetch;
+      let fetchImpl: typeof fetch;
+      if (cli.replayHar !== undefined) {
+        const engine = await HarReplayEngine.fromFile(cli.replayHar);
+        fetchImpl = engine.createReplayFetch();
+      } else if (cli.mockFixtures !== undefined) {
+        fetchImpl = createFixtureFetch(cli.mockFixtures);
+      } else if (assetCache) {
+        fetchImpl = createAssetCacheFetch(fetch, resolve(assetCache));
+      } else {
+        fetchImpl = fetch;
+      }
+      if (cli.recordHar !== undefined) {
+        harRecorder = new HarReplayEngine();
+        fetchImpl = harRecorder.createRecordingFetch(fetchImpl);
+      }
 
       if (cli.auditIac !== undefined) {
         const { issues } = new IacDeploymentValidator().audit(cli.auditIac);
@@ -4369,14 +4479,49 @@ async function main(argv: string[]): Promise<number> {
           maxWarnings ??= config.maxWarnings;
           const rules = { ...config.rules, ...cli.rules };
 
-          const source = path === '-' ? await readStdin() : await readFile(path, 'utf8');
-          let fileResult = lint(source, {
+          let source = path === '-' ? await readStdin() : await readFile(path, 'utf8');
+          const lintOptions = {
             strict: fileStrict,
             rules,
             checkNetwork: cli.checkNetwork,
             ...(cli.domain ? { domain: cli.domain } : {}),
             ...pluginOptions,
-          });
+          };
+          let fileResult = lint(source, lintOptions);
+
+          if ((cli.fix || cli.fixInteractive) && path === '-') {
+            throw new Error(
+              '--fix and --fix-interactive need a file path; there is nowhere to write stdin fixes.',
+            );
+          }
+          if (cli.fixInteractive) {
+            const reviewer = new InteractiveFixReviewer({
+              input: process.stdin,
+              output: process.stdout,
+              color,
+              path,
+            });
+            const review = await reviewer.review(source, fileResult.diagnostics);
+            if (review.aborted) {
+              process.stdout.write('Aborted; no files were changed.\n');
+              return 0;
+            }
+            if (review.changed) {
+              await writeFile(path, review.content, 'utf8');
+              source = review.content;
+              fileResult = lint(source, lintOptions);
+              process.stdout.write(`Applied ${review.approvedHunks.length} hunk(s) to ${path}.\n`);
+            } else if (fileResult.diagnostics.some((diagnostic) => diagnostic.fix !== undefined)) {
+              process.stdout.write(`No hunks applied; ${path} is unchanged.\n`);
+            }
+          } else if (cli.fix) {
+            const fixed = applyFixes(source, fileResult.diagnostics);
+            if (fixed !== source) {
+              await writeFile(path, fixed, 'utf8');
+              source = fixed;
+              fileResult = lint(source, lintOptions);
+            }
+          }
 
           if (cli.auditSecrets) {
             const halted = await auditSecretsOrHalt(fileResult.parsed, source, rules);
@@ -4550,6 +4695,10 @@ async function main(argv: string[]): Promise<number> {
     } catch (error) {
       process.stderr.write(`${message(error)}\n`);
       return 2;
+    } finally {
+      if (harRecorder && cli.recordHar !== undefined) {
+        await harRecorder.saveToFile(cli.recordHar);
+      }
     }
 
     const firstResult = results[0]?.result;
@@ -4878,6 +5027,10 @@ function render(
       return formatCheckstyle(result, name, VERSION);
     case 'markdown':
       return formatMarkdown(result, name);
+    case 'unix':
+      return formatUnixErrorformat(result, name);
+    case 'table-json':
+      return formatTableJson(result, name);
     case 'syslog':
       return formatSyslog(result, name, { domain: cli.domain });
     case 'journald':
@@ -5013,8 +5166,35 @@ function parseArgs(argv: string[]): Cli | 'handled' {
         return 'handled';
 
       case '--list-rules':
-        process.stdout.write(listRules());
-        return 'handled';
+        cli.listRules = true;
+        break;
+
+      case '--category': {
+        const value = requireValue(argv, ++i, arg);
+        if (!(RULE_CATEGORIES as readonly string[]).includes(value)) {
+          throw new Error(
+            `Unknown rule category "${value}". Expected one of: ${RULE_CATEGORIES.join(', ')}.`,
+          );
+        }
+        cli.category = value;
+        break;
+      }
+
+      case '--fixable-only':
+        cli.fixableOnly = true;
+        break;
+
+      case '--explain':
+        cli.explain = requireValue(argv, ++i, arg);
+        break;
+
+      case '--fix':
+        cli.fix = true;
+        break;
+
+      case '--fix-interactive':
+        cli.fixInteractive = true;
+        break;
 
       case '--json-schema':
         process.stdout.write(`${JSON.stringify(getTomlJsonSchema(), null, 2)}\n`);
@@ -5023,7 +5203,9 @@ function parseArgs(argv: string[]): Cli | 'handled' {
       case '--completion': {
         const shell = requireValue(argv, i + 1, arg);
         if (!isCompletionShell(shell)) {
-          throw new Error(`Unknown shell "${shell}". Expected bash, zsh, or fish.`);
+          throw new Error(
+            `Unknown shell "${shell}". Expected bash, zsh, fish, powershell, nushell, or elvish.`,
+          );
         }
         process.stdout.write(generateCompletion(shell, allRules));
         return 'handled';
@@ -5063,7 +5245,7 @@ function parseArgs(argv: string[]): Cli | 'handled' {
         const value = requireValue(argv, ++i, arg);
         if (!isFormat(value)) {
           throw new Error(
-            `Unknown format "${value}". Expected text, json, ndjson, sarif, github, junit, html, checkstyle, markdown, syslog, or journald.`,
+            `Unknown format "${value}". Expected text, json, ndjson, sarif, github, junit, html, checkstyle, markdown, unix, table-json, syslog, journald, or columnar.`,
           );
         }
         cli.format = value;
@@ -5303,6 +5485,14 @@ function parseArgs(argv: string[]): Cli | 'handled' {
 
       case '--mock-fixtures':
         cli.mockFixtures = requireValue(argv, ++i, arg);
+        break;
+
+      case '--record-har':
+        cli.recordHar = requireValue(argv, ++i, arg);
+        break;
+
+      case '--replay-har':
+        cli.replayHar = requireValue(argv, ++i, arg);
         break;
 
       case '--run-sandboxed-plugin':
@@ -6151,18 +6341,12 @@ function isFormat(value: string): value is Format {
     value === 'html' ||
     value === 'checkstyle' ||
     value === 'markdown' ||
+    value === 'unix' ||
+    value === 'table-json' ||
     value === 'syslog' ||
     value === 'journald' ||
     value === 'columnar'
   );
-}
-
-function listRules(): string {
-  const width = Math.max(...allRules.map((r) => r.id.length));
-  const lines = allRules.map(
-    (r) => `  ${r.id.padEnd(width)}  ${r.severity.padEnd(7)}  ${r.description}`,
-  );
-  return `${allRules.length} rules\n\n${lines.join('\n')}\n`;
 }
 
 /** Expands a file or directory into the YAML manifests the auditor should read. */
@@ -7123,4 +7307,159 @@ async function verifyDeepLinksCommand(args: string[]): Promise<number> {
   }
 
   return result.valid ? 0 : 1;
+}
+
+async function initCommand(args: string[]): Promise<number> {
+  let profile: string | undefined;
+  let nonInteractive = false;
+  let answersFile: string | undefined;
+  let outputPath = 'stellar.toml';
+  let force = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--help' || arg === '-h') {
+      process.stdout.write(
+        'Usage: stellar-toml-lint init [--profile <anchor-sep24|anchor-sep31|validator|soroban-issuer>] [--non-interactive] [--answers <file.json>] [--out <path>] [--force]\n',
+      );
+      return 0;
+    }
+    if (arg === '--profile') {
+      profile = requireValue(args, ++i, arg);
+    } else if (arg === '--non-interactive') {
+      nonInteractive = true;
+    } else if (arg === '--answers') {
+      answersFile = requireValue(args, ++i, arg);
+    } else if (arg === '--out' || arg === '-o') {
+      outputPath = requireValue(args, ++i, arg);
+    } else if (arg === '--force') {
+      force = true;
+    } else {
+      process.stderr.write(`Unknown option for init: ${arg}\n`);
+      return 2;
+    }
+  }
+
+  if (profile !== undefined && !isWizardProfile(profile)) {
+    process.stderr.write(
+      `Invalid profile "${profile}". Expected one of: ${WIZARD_PROFILES.join(', ')}.\n`,
+    );
+    return 2;
+  }
+
+  try {
+    const wizard = new TomlInitWizard();
+    const res = await wizard.run({
+      ...(profile !== undefined ? { profile } : {}),
+      nonInteractive,
+      ...(answersFile !== undefined ? { answersFile } : {}),
+      outputPath,
+      force,
+    });
+    process.stdout.write(`Generated ${res.profile} stellar.toml at ${res.outputPath}\n`);
+    return 0;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+async function generateDashboardsCommand(args: string[]): Promise<number> {
+  let tomlPath: string | undefined;
+  let target: string | undefined;
+  let outPath: string | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--help' || arg === '-h') {
+      process.stdout.write(
+        'Usage: stellar-toml-lint generate-dashboards <stellar.toml> --target <grafana|datadog|otel-collector> [--out <path>]\n',
+      );
+      return 0;
+    }
+    if (arg === '--target') {
+      target = requireValue(args, ++i, arg);
+    } else if (arg === '--out' || arg === '-o') {
+      outPath = requireValue(args, ++i, arg);
+    } else if (!arg.startsWith('-') && tomlPath === undefined) {
+      tomlPath = arg;
+    } else {
+      process.stderr.write(`Unknown option for generate-dashboards: ${arg}\n`);
+      return 2;
+    }
+  }
+
+  if (!tomlPath) {
+    process.stderr.write('Missing required <stellar.toml> path for generate-dashboards.\n');
+    return 2;
+  }
+  if (!target || !isDashboardTarget(target)) {
+    process.stderr.write(
+      `Invalid or missing --target. Expected one of: ${DASHBOARD_TARGETS.join(', ')}.\n`,
+    );
+    return 2;
+  }
+
+  try {
+    const raw = await readFile(tomlPath, 'utf8');
+    const generator = new ObservabilityDashboardGenerator();
+    const rendered = generator.generate(raw, target);
+    if (outPath) {
+      await mkdir(dirname(outPath), { recursive: true });
+      await writeFile(outPath, rendered, 'utf8');
+      process.stdout.write(`Wrote ${target} dashboard artifact to ${outPath}\n`);
+    } else {
+      process.stdout.write(rendered);
+    }
+    return 0;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+async function exportSchemaCommand(args: string[]): Promise<number> {
+  let format: string | undefined;
+  let outPath: string | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--help' || arg === '-h') {
+      process.stdout.write(
+        'Usage: stellar-toml-lint export-schema --format <cue|dhall> [--out <path>]\n',
+      );
+      return 0;
+    }
+    if (arg === '--format') {
+      format = requireValue(args, ++i, arg);
+    } else if (arg === '--out' || arg === '-o') {
+      outPath = requireValue(args, ++i, arg);
+    } else {
+      process.stderr.write(`Unknown option for export-schema: ${arg}\n`);
+      return 2;
+    }
+  }
+
+  if (!format || !isSchemaFormat(format)) {
+    process.stderr.write(
+      `Invalid or missing --format. Expected one of: ${SCHEMA_FORMATS.join(', ')}.\n`,
+    );
+    return 2;
+  }
+
+  try {
+    const exporter = new TypedConfigSchemaExporter();
+    if (outPath) {
+      const files = await exporter.writeToDisk(format, outPath);
+      process.stdout.write(`Exported ${format} schema to ${files.join(', ')}\n`);
+    } else if (format === 'cue') {
+      process.stdout.write(exporter.exportCue());
+    } else {
+      process.stdout.write(`${JSON.stringify(exporter.exportDhall(), null, 2)}\n`);
+    }
+    return 0;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
 }
