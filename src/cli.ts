@@ -1057,6 +1057,8 @@ const SUBCOMMANDS = new Set([
   'audit-scval',
   'audit-oracle-median',
   'plan-restore',
+  'verify-passkey',
+  'estimate-bls-budget',
   ...SUPPLY_CHAIN_COMMANDS,
 ]);
 
@@ -6414,6 +6416,121 @@ async function runSubcommand(command: string, argv: string[]): Promise<number> {
         }
       }
       return result.safe ? 0 : 1;
+    }
+    case 'verify-passkey': {
+      const { verifyPasskeyAssertion } = await import('./soroban/passkeyVerifier.js');
+      const args = parseSubcommandArgs(
+        argv,
+        ['--assertion', '--domain', '--origin'],
+        ['--require-uv', '--json'],
+      );
+      const assertionPath = args.values.get('--assertion');
+      const domain = args.values.get('--domain');
+      if (assertionPath === undefined || domain === undefined) {
+        throw new Error('Provide --assertion <file.json> and --domain <domain>.');
+      }
+      const assertion = JSON.parse(await readFile(assertionPath, 'utf8')) as Parameters<
+        typeof verifyPasskeyAssertion
+      >[0];
+      const origin = args.values.get('--origin');
+      const result = verifyPasskeyAssertion(assertion, {
+        domain,
+        requireUserVerification: args.booleans.has('--require-uv'),
+        ...(origin === undefined ? {} : { expectedOrigin: origin }),
+      });
+      if (args.booleans.has('--json')) process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+      else {
+        process.stdout.write(`Passkey assertion: ${result.valid ? 'valid' : 'rejected'}\n`);
+        for (const diagnostic of result.diagnostics) {
+          process.stdout.write(`- [${diagnostic.severity}] ${diagnostic.message}\n`);
+        }
+      }
+      return result.valid ? 0 : 1;
+    }
+    case 'estimate-bls-budget': {
+      const { SorobanBlsBudgetEstimator, groth16Workload, thresholdBlsWorkload } =
+        await import('./soroban/blsBudgetEstimator.js');
+      const args = parseSubcommandArgs(
+        argv,
+        [
+          '--msm-g1',
+          '--msm-g2',
+          '--pairings',
+          '--groth16-inputs',
+          '--threshold-signers',
+          '--wasm',
+          '--params',
+        ],
+        ['--json'],
+      );
+      const count = (flag: string): number | undefined => {
+        const raw = args.values.get(flag);
+        if (raw === undefined) return undefined;
+        const value = Number(raw);
+        if (!Number.isSafeInteger(value) || value < 0) {
+          throw new Error(`${flag} must be a non-negative integer.`);
+        }
+        return value;
+      };
+      const groth16 = count('--groth16-inputs');
+      const signers = count('--threshold-signers');
+      const msmG1 = count('--msm-g1');
+      const msmG2 = count('--msm-g2');
+      const pairings = count('--pairings');
+      type Workload = ReturnType<typeof groth16Workload>;
+      let workload: Workload;
+      if (groth16 !== undefined) workload = groth16Workload(groth16);
+      else if (signers !== undefined) workload = thresholdBlsWorkload(signers);
+      else {
+        workload = {
+          ...(msmG1 === undefined ? {} : { g1Msm: [msmG1] }),
+          ...(msmG2 === undefined ? {} : { g2Msm: [msmG2] }),
+          ...(pairings === undefined ? {} : { pairings: [pairings] }),
+        };
+      }
+      if (Object.keys(workload).length === 0) {
+        throw new Error(
+          'Provide --msm-g1, --msm-g2, --pairings, --groth16-inputs or --threshold-signers.',
+        );
+      }
+      const paramsPath = args.values.get('--params');
+      const options =
+        paramsPath === undefined
+          ? {}
+          : (JSON.parse(await readFile(paramsPath, 'utf8')) as ConstructorParameters<
+              typeof SorobanBlsBudgetEstimator
+            >[0]);
+      const wasmPath = args.values.get('--wasm');
+      const wasm = wasmPath === undefined ? undefined : await readFile(wasmPath);
+      const estimate = new SorobanBlsBudgetEstimator(options).estimate(workload, wasm);
+      if (args.booleans.has('--json')) {
+        process.stdout.write(
+          JSON.stringify(
+            estimate,
+            (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+            2,
+          ) + '\n',
+        );
+      } else {
+        process.stdout.write(
+          `BLS12-381 budget: CPU ${estimate.cpu.lower}..${estimate.cpu.upper} of ${estimate.limits.txMaxInstructions}, memory ${estimate.mem.lower}..${estimate.mem.upper} of ${estimate.limits.txMemoryLimit} bytes (${estimate.fits ? 'fits' : 'over limit'})\n`,
+        );
+        for (const call of estimate.calls) {
+          process.stdout.write(
+            `- ${call.hostFunction}${call.size === undefined ? '' : `(${call.size})`} x${call.count}: ${call.cpu} CPU, ${call.mem} bytes\n`,
+          );
+        }
+        for (const diagnostic of estimate.diagnostics) {
+          process.stdout.write(`- [${diagnostic.severity}] ${diagnostic.message}\n`);
+        }
+        for (const entry of estimate.wasmImports ?? []) {
+          process.stdout.write(
+            `- imports ${entry.hostFunction} (${entry.module}.${entry.field})\n`,
+          );
+        }
+        for (const tip of estimate.recommendations) process.stdout.write(`  tip: ${tip}\n`);
+      }
+      return estimate.fits ? 0 : 1;
     }
     case 'plan-restore': {
       const { RestoreFootprintPlanner } = await import('./soroban/restoreFootprintPlanner.js');

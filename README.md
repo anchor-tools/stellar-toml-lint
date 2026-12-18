@@ -349,6 +349,23 @@ numbers is a warning. With `--envelopes` (a file, a directory or a glob of base6
 Use `--network public|testnet|futurenet|<passphrase>` so the envelope hashes match your network.
 Exit code `1` when any finding is an error.
 
+### Soroban DeFi and wallet verifiers
+
+These commands read local JSON or WASM files only; they never contact the network.
+
+```bash
+# Check a WebAuthn passkey assertion before __check_auth hands it to secp256r1_verify:
+# rpIdHash, User Present / User Verified flags, origin, challenge binding to the
+# Soroban signature_payload, low-S form and the P-256 signature itself
+stellar-toml-lint verify-passkey --assertion assertion.json --domain wallet.example.com
+
+# Price BLS12-381 host calls (Protocol 22, CAP-0059) against the per-transaction CPU and memory
+# limits: a Groth16 verifier with 5 public inputs, or explicit MSM and pairing sizes. --params
+# takes a JSON file with costParams, limits and overheadMarginBps overrides for newer networks
+stellar-toml-lint estimate-bls-budget --groth16-inputs 5 --wasm verifier.wasm
+stellar-toml-lint estimate-bls-budget --msm-g1 16 --pairings 4 --params mainnet-costs.json --json
+```
+
 ### Supply-chain commands
 
 ```bash
