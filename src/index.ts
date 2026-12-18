@@ -50,6 +50,61 @@ export type {
 export { parseIsoDuration } from './compliance/common.js';
 export type { ComplianceFinding, IsoDuration } from './compliance/common.js';
 export {
+  ISO3166_ALPHA2_TO_ALPHA3,
+  ISO3166_ALPHA3_TO_ALPHA2,
+  DEPRECATED_COUNTRY_CODES,
+  FATF_BLACK_LIST,
+  FATF_GREY_LIST,
+  isValidAlpha2,
+  isValidAlpha3,
+  alpha2ToAlpha3,
+  alpha3ToAlpha2,
+  normalizeCountryCode,
+} from './compliance/iso3166Data.js';
+export type { CountryCodeFormat, NormalizedCountryCode } from './compliance/iso3166Data.js';
+export { JurisdictionPolicyValidator } from './compliance/jurisdictionValidator.js';
+export type {
+  JurisdictionValidatorOptions,
+  NormalizedJurisdictionLists,
+  JurisdictionValidationReport,
+} from './compliance/jurisdictionValidator.js';
+export {
+  FeeBoundaryAnalyzer,
+  STROOP_DECIMALS,
+  STROOPS_PER_UNIT,
+  parseExactDecimal,
+  exactToStroops,
+  formatStroops,
+} from './compliance/feeBoundaryAnalyzer.js';
+export type {
+  ExactDecimal,
+  FeeBoundaryFinding,
+  AssetFeeAudit,
+  FeeBoundaryReport,
+} from './compliance/feeBoundaryAnalyzer.js';
+export { IbanBicValidator, IBAN_COUNTRY_SPECS, ibanMod97 } from './compliance/ibanBicValidator.js';
+export type {
+  IbanCountrySpec,
+  IbanValidationResult,
+  BicValidationResult,
+  SchemaAuditResult,
+} from './compliance/ibanBicValidator.js';
+export {
+  TaxReconciliationValidator,
+  LOT_METHODS,
+  ISO4217_CURRENCIES,
+  parseStrictUtcTimestamp,
+  isCanonicalStellarAsset,
+  parseReconciliationCsv,
+} from './compliance/taxReconciliationValidator.js';
+export type {
+  LotMethod,
+  TaxReconciliationOptions,
+  AssetReconciliationSummary,
+  UnmatchedDisposal,
+  TaxReconciliationReport,
+} from './compliance/taxReconciliationValidator.js';
+export {
   K8sIngressCertManagerAuditor,
   auditK8sManifests,
   gitopsRules,
