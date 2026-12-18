@@ -12,6 +12,7 @@ import { createReadStream, watch } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import process from 'node:process';
+import { COMPLIANCE_COMMANDS, COMPLIANCE_USAGE, runComplianceCommand } from './compliance/cli.js';
 import {
   HorizonEffectsWatchdog,
   FileCursorStore,
@@ -928,9 +929,11 @@ HORIZON COMMANDS
   stellar-toml-lint verify-ledger-chain --file <ledger.xdr.gz>
                           Verify LedgerHeaderHistoryEntry hash-chain continuity
 
+${COMPLIANCE_USAGE}
 ${SUPPLY_CHAIN_USAGE}`;
 
 const SUBCOMMANDS = new Set([
+  ...COMPLIANCE_COMMANDS,
   'audit-reserves',
   'audit-rpc-feestats',
   'audit-horizon-assets',
@@ -5935,6 +5938,7 @@ async function runSubcommand(command: string, argv: string[]): Promise<number> {
       return plan.withinLimits ? 0 : 1;
     }
     default:
+      if (COMPLIANCE_COMMANDS.has(command)) return runComplianceCommand(command, argv);
       if (SUPPLY_CHAIN_COMMANDS.has(command)) return runSupplyChainCommand(command, argv);
       throw new Error(`Unknown command "${command}".`);
   }
@@ -6460,7 +6464,9 @@ async function generateGraphqlCommand(args: string[]): Promise<number> {
     else if (!arg.startsWith('-') && !tomlPath) tomlPath = arg;
   }
   if (!tomlPath) {
-    process.stderr.write('Usage: stellar-toml-lint generate-graphql <stellar.toml> [--out <schema.graphql>]\n');
+    process.stderr.write(
+      'Usage: stellar-toml-lint generate-graphql <stellar.toml> [--out <schema.graphql>]\n',
+    );
     return 2;
   }
   const source = await readFile(tomlPath, 'utf8');
@@ -6517,7 +6523,9 @@ async function generateSdkCommand(args: string[]): Promise<number> {
     else if (!arg.startsWith('-') && !tomlPath) tomlPath = arg;
   }
   if (!tomlPath) {
-    process.stderr.write('Usage: stellar-toml-lint generate-sdk <stellar.toml> --lang ts|go|rust|python [--out <file>] [--force]\n');
+    process.stderr.write(
+      'Usage: stellar-toml-lint generate-sdk <stellar.toml> --lang ts|go|rust|python [--out <file>] [--force]\n',
+    );
     return 2;
   }
   const source = await readFile(tomlPath, 'utf8');
@@ -6553,7 +6561,9 @@ async function generateAsyncapiCommand(args: string[]): Promise<number> {
     else if (!arg.startsWith('-') && !tomlPath) tomlPath = arg;
   }
   if (!tomlPath) {
-    process.stderr.write('Usage: stellar-toml-lint generate-asyncapi <stellar.toml> [--format json|yaml] [--out <file>]\n');
+    process.stderr.write(
+      'Usage: stellar-toml-lint generate-asyncapi <stellar.toml> [--format json|yaml] [--out <file>]\n',
+    );
     return 2;
   }
   const source = await readFile(tomlPath, 'utf8');

@@ -14,10 +14,6 @@ function str(v: unknown, fallback = ''): string {
   return typeof v === 'string' ? v : fallback;
 }
 
-function escapeIdent(s: string): string {
-  return s.replace(/[^A-Za-z0-9_]/g, '_').replace(/^(\d)/, '_$1');
-}
-
 export class GraphqlSchemaGenerator {
   private doc: Doc;
   constructor(doc: Doc = {}) {
@@ -28,7 +24,10 @@ export class GraphqlSchemaGenerator {
     const currencies = asArray(this.doc.CURRENCIES);
     const validators = asArray(this.doc.VALIDATORS);
     const principals = asArray(this.doc.PRINCIPALS);
-    const orgName = str((this.doc.DOCUMENTATION as Doc | undefined)?.ORG_NAME, str(this.doc.ORG_NAME, 'Anchor'));
+    const orgName = str(
+      (this.doc.DOCUMENTATION as Doc | undefined)?.ORG_NAME,
+      str(this.doc.ORG_NAME, 'Anchor'),
+    );
 
     const lines: string[] = [];
     lines.push('scalar StellarPublicKey');

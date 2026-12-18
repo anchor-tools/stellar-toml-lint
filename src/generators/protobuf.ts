@@ -7,10 +7,6 @@ function asArray(v: unknown): Record<string, unknown>[] {
   if (!Array.isArray(v)) return [];
   return v.filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null);
 }
-function str(v: unknown, fallback = ''): string {
-  return typeof v === 'string' ? v : fallback;
-}
-
 export interface ToProtoJsonInput {
   messages?: { severity?: string; message?: string; file?: string; line?: number }[];
   currencies?: { code: string; issuer?: string }[];

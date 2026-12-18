@@ -39,31 +39,85 @@ export class AsyncApiGenerator {
 
     if (transferSep24) {
       const ch = 'sep24Interactive';
-      channels[ch] = { address: transferSep24, messages: { sep24Deposit: { $ref: '#/components/messages/Sep24Deposit' } } };
-      operations[`send${ch}`] = { action: 'send', channel: { $ref: `#/channels/${ch}` }, messages: [{ $ref: '#/components/messages/Sep24Deposit' }] };
-      messages.Sep24Deposit = { name: 'Sep24Deposit', payload: { type: 'object', properties: { type: { type: 'string' }, amount: { type: 'string' } } } };
+      channels[ch] = {
+        address: transferSep24,
+        messages: { sep24Deposit: { $ref: '#/components/messages/Sep24Deposit' } },
+      };
+      operations[`send${ch}`] = {
+        action: 'send',
+        channel: { $ref: `#/channels/${ch}` },
+        messages: [{ $ref: '#/components/messages/Sep24Deposit' }],
+      };
+      messages.Sep24Deposit = {
+        name: 'Sep24Deposit',
+        payload: {
+          type: 'object',
+          properties: { type: { type: 'string' }, amount: { type: 'string' } },
+        },
+      };
     }
     if (directPayment) {
       const ch = 'sep31Callback';
-      channels[ch] = { address: directPayment, messages: { sep31Status: { $ref: '#/components/messages/Sep31Status' } } };
-      operations[`receive${ch}`] = { action: 'receive', channel: { $ref: `#/channels/${ch}` }, messages: [{ $ref: '#/components/messages/Sep31Status' }] };
-      messages.Sep31Status = { name: 'Sep31Status', payload: { type: 'object', properties: { id: { type: 'string' }, status: { type: 'string' } } } };
+      channels[ch] = {
+        address: directPayment,
+        messages: { sep31Status: { $ref: '#/components/messages/Sep31Status' } },
+      };
+      operations[`receive${ch}`] = {
+        action: 'receive',
+        channel: { $ref: `#/channels/${ch}` },
+        messages: [{ $ref: '#/components/messages/Sep31Status' }],
+      };
+      messages.Sep31Status = {
+        name: 'Sep31Status',
+        payload: {
+          type: 'object',
+          properties: { id: { type: 'string' }, status: { type: 'string' } },
+        },
+      };
     }
     if (horizon) {
       const ch = 'horizonPayments';
-      channels[ch] = { address: horizon, messages: { horizonPayment: { $ref: '#/components/messages/HorizonPayment' } } };
-      operations[`receive${ch}`] = { action: 'receive', channel: { $ref: `#/channels/${ch}` }, messages: [{ $ref: '#/components/messages/HorizonPayment' }] };
-      messages.HorizonPayment = { name: 'HorizonPayment', payload: { type: 'object', properties: { id: { type: 'string' }, amount: { type: 'string' } } } };
+      channels[ch] = {
+        address: horizon,
+        messages: { horizonPayment: { $ref: '#/components/messages/HorizonPayment' } },
+      };
+      operations[`receive${ch}`] = {
+        action: 'receive',
+        channel: { $ref: `#/channels/${ch}` },
+        messages: [{ $ref: '#/components/messages/HorizonPayment' }],
+      };
+      messages.HorizonPayment = {
+        name: 'HorizonPayment',
+        payload: {
+          type: 'object',
+          properties: { id: { type: 'string' }, amount: { type: 'string' } },
+        },
+      };
     }
     for (const c of currencies) {
       if (typeof c.contract === 'string' && c.contract) {
-        const ch = `soroban_${String(c.code).toLowerCase().replace(/[^a-z0-9]/g, '')}`;
-        channels[ch] = { address: c.contract, messages: { sorobanEvent: { $ref: '#/components/messages/SorobanEvent' } } };
-        operations[`receive${ch}`] = { action: 'receive', channel: { $ref: `#/channels/${ch}` }, messages: [{ $ref: '#/components/messages/SorobanEvent' }] };
+        const ch = `soroban_${String(c.code)
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, '')}`;
+        channels[ch] = {
+          address: c.contract,
+          messages: { sorobanEvent: { $ref: '#/components/messages/SorobanEvent' } },
+        };
+        operations[`receive${ch}`] = {
+          action: 'receive',
+          channel: { $ref: `#/channels/${ch}` },
+          messages: [{ $ref: '#/components/messages/SorobanEvent' }],
+        };
       }
     }
     if (!messages.SorobanEvent) {
-      messages.SorobanEvent = { name: 'SorobanEvent', payload: { type: 'object', properties: { topic: { type: 'string' }, value: { type: 'string' } } } };
+      messages.SorobanEvent = {
+        name: 'SorobanEvent',
+        payload: {
+          type: 'object',
+          properties: { topic: { type: 'string' }, value: { type: 'string' } },
+        },
+      };
     }
 
     const servers: Record<string, { host: string; protocol: string }> = {};
@@ -71,7 +125,11 @@ export class AsyncApiGenerator {
 
     return {
       asyncapi: '3.0.0',
-      info: { title: `${orgName} Events`, version: '1.0.0', description: 'Auto-generated AsyncAPI 3.0 document from stellar.toml' },
+      info: {
+        title: `${orgName} Events`,
+        version: '1.0.0',
+        description: 'Auto-generated AsyncAPI 3.0 document from stellar.toml',
+      },
       servers,
       channels,
       operations,
@@ -79,7 +137,11 @@ export class AsyncApiGenerator {
         messages,
         securitySchemes: {
           sep10Bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
-          hmacSha256: { type: 'http', scheme: 'bearer', description: 'HMAC-SHA256 webhook signature' },
+          hmacSha256: {
+            type: 'http',
+            scheme: 'bearer',
+            description: 'HMAC-SHA256 webhook signature',
+          },
         },
       },
     };
@@ -114,7 +176,12 @@ function toYaml(value: unknown, indent = 0): string {
     if (entries.length === 0) return '{}';
     return entries
       .map(([k, v]) => {
-        if (typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v as object).length > 0) {
+        if (
+          typeof v === 'object' &&
+          v !== null &&
+          !Array.isArray(v) &&
+          Object.keys(v as object).length > 0
+        ) {
           return `${pad}${k}:\n${toYaml(v, indent + 2)}`;
         }
         if (Array.isArray(v) && v.length > 0) {

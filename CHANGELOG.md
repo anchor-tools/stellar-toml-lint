@@ -9,6 +9,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Opt-in compliance audits: KYC residency/retention matrices (`audit-data-residency`),
+  signed uint128 Maxwell Merkle-sum receipts with offline verification (`pol build` / `pol verify`),
+  timezone-aware redemption calendars (`verify-redemption-sla`), and screening provider/watchlist
+  freshness attestations (`audit-sanctions-cadence`). Includes injectable clocks and hosting lookups,
+  exact Horizon decimal supply comparison, JSON output, and documented evidence trust boundaries.
+
 - `LicenseComplianceScanner` and `audit-licenses` command: a dependency-free SPDX expression parser
   (`AND`, `OR`, `WITH`, parentheses) and a scanner for `package-lock.json` v2/v3 and `node_modules`
   with `permissive`, `apache2-compatible` and custom JSON policies. Reports copyleft, missing,
