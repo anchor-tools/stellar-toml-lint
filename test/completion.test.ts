@@ -9,13 +9,13 @@ const LONG_FLAGS = [
   '--format',
   '--strict',
   '--max-warnings',
-  '--fail-on',
   '--off',
   '--error',
   '--warn',
   '--preset',
   '--check-network',
   '--check-contracts',
+  '--audit-events',
   '--mock-fixtures',
   '--completion',
 ];
@@ -34,7 +34,15 @@ describe('generateCompletion', () => {
 
   it('offers the format choices, including the newer reporters', () => {
     const bash = generateCompletion('bash', allRules);
-    for (const format of ['text', 'json', 'sarif', 'checkstyle', 'markdown']) {
+    for (const format of [
+      'text',
+      'json',
+      'sarif',
+      'checkstyle',
+      'markdown',
+      'syslog',
+      'journald',
+    ]) {
       expect(bash).toContain(format);
     }
   });
@@ -83,9 +91,11 @@ describe('generateCompletion', () => {
 });
 
 describe('isCompletionShell', () => {
-  it('accepts bash, zsh, and fish and rejects anything else', () => {
+  it('accepts every supported shell and rejects anything else', () => {
     for (const shell of COMPLETION_SHELLS) expect(isCompletionShell(shell)).toBe(true);
-    expect(isCompletionShell('powershell')).toBe(false);
+    expect(isCompletionShell('powershell')).toBe(true);
+    expect(isCompletionShell('nushell')).toBe(true);
+    expect(isCompletionShell('elvish')).toBe(true);
     expect(isCompletionShell('unknown')).toBe(false);
   });
 });

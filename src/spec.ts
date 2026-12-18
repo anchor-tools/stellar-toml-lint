@@ -11,6 +11,26 @@
 export const SPEC_URL =
   'https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0001.md';
 
+export const CWE_BY_RULE: Readonly<Record<string, readonly string[]>> = {
+  'security/tls-cert-expired': ['CWE-295'],
+  'security/tls-cert-expiring-soon': ['CWE-295'],
+  'security/weak-cipher-suite': ['CWE-326'],
+  'security/deprecated-tls-version': ['CWE-326'],
+};
+
+export const CWE_TAXA = [
+  {
+    id: 'CWE-295',
+    name: 'Improper Certificate Validation',
+    helpUri: 'https://cwe.mitre.org/data/definitions/295.html',
+  },
+  {
+    id: 'CWE-326',
+    name: 'Inadequate Encryption Strength',
+    helpUri: 'https://cwe.mitre.org/data/definitions/326.html',
+  },
+] as const;
+
 /** Anchor a diagnostic to a named section of the spec. */
 export function specUrl(anchor?: string): string {
   return anchor ? `${SPEC_URL}#${anchor}` : SPEC_URL;
@@ -136,6 +156,25 @@ export const KNOWN_VALIDATOR_FIELDS = new Set<string>([
   'PUBLIC_KEY',
   'HOST',
   'HISTORY',
+]);
+
+/**
+ * Fields used in a `[SERVERS]` / `[[SERVERS]]` block.
+ *
+ * SEP-1 does not define this table; the anchor-platform tooling this linter
+ * serves does, and `src/types.ts` already models it as `StellarToml.SERVERS`.
+ * The catalog lives here so the schema generator, the orphan scanner, and the
+ * editor autocompletion all read the same list rather than three copies of it.
+ */
+export const KNOWN_SERVER_FIELDS = new Set<string>([
+  'WEB_AUTH_ENDPOINT',
+  'TRANSFER_SERVER',
+  'TRANSFER_SERVER_SEP0024',
+  'KYC_SERVER',
+  'ANCHOR_QUOTE_SERVER',
+  'DIRECT_PAYMENT_SERVER',
+  'WEB_AUTH_CONTRACT_ID',
+  'TLS_CERT',
 ]);
 
 /**

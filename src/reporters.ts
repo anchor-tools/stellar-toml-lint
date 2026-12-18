@@ -1,6 +1,9 @@
 import type { Diagnostic, LintResult, Severity } from './types.js';
+import { CWE_BY_RULE, CWE_TAXA } from './spec.js';
 
 export { formatHtml } from './reporters/html.js';
+export { formatUnixErrorformat } from './reporters/unixErrorformat.js';
+export { formatJournald, formatSyslog } from './telemetry/syslogSink.js';
 
 /** Minimal ANSI helpers. Avoids a dependency for what is a dozen escape codes. */
 export function makeColors(enabled: boolean) {
@@ -211,6 +214,7 @@ export function formatSarif(
   result: LintResult,
   filename = 'stellar.toml',
   version = '0.1.0',
+  source?: string,
 ): string {
   const rules = new Map<string, Diagnostic>();
   for (const d of result.diagnostics) {
@@ -232,11 +236,40 @@ export function formatSarif(
               id,
               name: id,
               shortDescription: { text: `SEP-1: ${id}` },
+              fullDescription: { text: d.message },
+              help: {
+                text: [d.message, d.suggestion].filter(hasText).join('\n\n'),
+                markdown: [
+                  `### ${id}`,
+                  d.message,
+                  ...(d.suggestion ? [`**Remediation:** ${d.suggestion}`] : []),
+                  ...(d.helpUri ? [`[SEP-1 documentation](${d.helpUri})`] : []),
+                ].join('\n\n'),
+              },
               ...(d.helpUri ? { helpUri: d.helpUri } : {}),
-              properties: { category: d.category },
+              properties: {
+                category: d.category,
+                ...(CWE_BY_RULE[id]
+                  ? { tags: CWE_BY_RULE[id].map((cwe) => `external/cwe/${cwe.toLowerCase()}`) }
+                  : {}),
+              },
             })),
           },
         },
+        taxonomies: [
+          {
+            name: 'Common Weakness Enumeration',
+            organization: 'MITRE',
+            shortDescription: { text: 'Common Weakness Enumeration' },
+            informationUri: 'https://cwe.mitre.org/',
+            taxa: CWE_TAXA.map((cwe) => ({
+              id: cwe.id,
+              name: cwe.name,
+              shortDescription: { text: cwe.name },
+              helpUri: cwe.helpUri,
+            })),
+          },
+        ],
         results: result.diagnostics.map((d) => ({
           ruleId: d.rule,
           ruleIndex: ruleIndex.get(d.rule) ?? 0,
@@ -250,6 +283,13 @@ export function formatSarif(
                   // SARIF requires 1-based positive integers.
                   startLine: Math.max(d.position?.line ?? 1, 1),
                   startColumn: Math.max(d.position?.column ?? 1, 1),
+                  ...(source === undefined
+                    ? {}
+                    : {
+                        snippet: {
+                          text: source.split(/\r?\n/)[(d.position?.line ?? 1) - 1] ?? '',
+                        },
+                      }),
                 },
               },
             },
@@ -479,6 +519,31 @@ function escapeMarkdown(s: string): string {
  */
 function escapeMarkdownCell(s: string): string {
   return s.replace(/\|/g, '\\|').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, ' ');
+}
+
+/**
+ * Compact flat records for native structured pipelines.
+ *
+ * Nushell's `from json` and PowerShell's `ConvertFrom-Json | Format-Table`
+ * render an array of flat objects far better than a nested report object. Each
+ * diagnostic becomes one object with stable scalar columns, and the output is
+ * a single compact JSON document (no pretty-printing whitespace).
+ */
+export function formatTableJson(result: LintResult, filename = 'stellar.toml'): string {
+  const records = result.diagnostics.map((d) => ({
+    file: filename,
+    line: d.position?.line ?? null,
+    column: d.position?.column ?? null,
+    severity: d.severity,
+    rule: d.rule,
+    category: d.category,
+    message: d.message,
+    path: d.path ?? null,
+    suggestion: d.suggestion ?? null,
+    helpUri: d.helpUri ?? null,
+    fixable: d.fix !== undefined,
+  }));
+  return `${JSON.stringify(records)}\n`;
 }
 
 /** Newline-delimited JSON for streaming analysis. */

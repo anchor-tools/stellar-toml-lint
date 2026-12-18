@@ -7,6 +7,8 @@
  * @module sep39
  */
 
+import type { Diagnostic, Rule } from '../types.js';
+
 export const SEP39_RULE_PREFIX = 'sep39';
 
 /** Decode result for a P... strkey address. */
@@ -71,7 +73,7 @@ export function decodeSep39(address: string): Sep39DecodeResult {
   }
 
   // Base32 decode
-  const decoded = base32Decode(clean);
+  const decoded = b32decode(clean);
   if (decoded === null) {
     result.error = 'Failed to decode base32';
     return result;
@@ -263,4 +265,4 @@ function validatePayloadLengthResult(
 }
 
 /** Type export. */
-export type { Sep39DecodeResult, Rule };
+export type { Rule };

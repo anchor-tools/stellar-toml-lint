@@ -16,7 +16,9 @@
             src = self;
             doCheck = false;
             installFlags = [ "--ignore-scripts" ];
-npmDepsHash = "sha256-rzDJ/QjNAYgRflh2p26MCM6BMzQRVEmYXxpS0wLrfE0=";
+            # Recompute after changing package-lock.json with:
+            # nix run nixpkgs#prefetch-npm-deps -- package-lock.json
+            npmDepsHash = "sha256-3h3xKYj1PjjytD4JQ7NJi8sdOEJKghhS8nZXsF/fiXE=";
             nativeBuildInputs = with pkgs; [
               nodejs_22
               python3

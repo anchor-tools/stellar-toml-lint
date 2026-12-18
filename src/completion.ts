@@ -11,110 +11,39 @@
  * $ stellar-toml-lint --completion bash >> ~/.bashrc
  * $ eval "$(stellar-toml-lint --completion zsh)"
  * $ stellar-toml-lint --completion fish | source
+ * $ stellar-toml-lint --completion powershell | Out-String | Invoke-Expression
  * ```
  */
 import type { Rule } from './types.js';
-import { PRESET_NAMES } from './presets.js';
+import {
+  FLAGS,
+  RULE_FLAGS,
+  generateElvishCompletion,
+  generateNushellCompletion,
+  generatePowerShellCompletion,
+  type ModernCompletionShell,
+} from './cli/modernCompletions.js';
 
 /** Shells `--completion` knows how to emit a script for. */
-export type CompletionShell = 'bash' | 'zsh' | 'fish';
+export type CompletionShell = 'bash' | 'zsh' | 'fish' | ModernCompletionShell;
 
 /** Every shell the CLI can generate completions for, in help order. */
-export const COMPLETION_SHELLS: readonly CompletionShell[] = ['bash', 'zsh', 'fish'];
+export const COMPLETION_SHELLS: readonly CompletionShell[] = [
+  'bash',
+  'zsh',
+  'fish',
+  'powershell',
+  'nushell',
+  'elvish',
+];
+
+export { FLAGS, FORMATS, RULE_FLAGS } from './cli/modernCompletions.js';
+export type { FlagSpec } from './cli/modernCompletions.js';
 
 /** True when `value` names a shell `--completion` supports. */
 export function isCompletionShell(value: string): value is CompletionShell {
   return (COMPLETION_SHELLS as readonly string[]).includes(value);
 }
-
-/** `--format` choices, kept in step with the `Format` union in `cli.ts`. */
-const FORMATS = [
-  'text',
-  'json',
-  'ndjson',
-  'sarif',
-  'github',
-  'junit',
-  'html',
-  'checkstyle',
-  'markdown',
-] as const;
-
-/** `--graph` choices. */
-const GRAPH_FORMATS = ['mermaid', 'dot'] as const;
-
-interface FlagSpec {
-  /** Long form, e.g. `--format`. */
-  long: string;
-  /** Short form when the CLI defines one, e.g. `-f`. */
-  short?: string;
-  /** One-line description shown by zsh and fish. */
-  description: string;
-  /** Fixed suggestions for the flag's value, when it takes one. */
-  values?: readonly string[];
-  /** The flag takes a value with no fixed suggestion set (paths, URLs, ...). */
-  takesValue?: boolean;
-}
-
-/**
- * Every flag the CLI parses, with the metadata each shell generator needs.
- * Declared once so the three scripts cannot advertise different flag sets.
- */
-const FLAGS: readonly FlagSpec[] = [
-  { long: '--domain', short: '-d', description: 'Domain serving the file', takesValue: true },
-  { long: '--format', short: '-f', description: 'Output format', values: FORMATS },
-  { long: '--strict', description: 'Treat warnings as errors' },
-  { long: '--max-warnings', description: 'Fail if warnings exceed n', takesValue: true },
-  {
-    long: '--fail-on',
-    description: 'Exit 1 at this severity or above',
-    values: ['error', 'warning', 'info'],
-  },
-  { long: '--off', description: 'Disable a rule' },
-  { long: '--error', description: 'Raise a rule to error' },
-  { long: '--warn', description: 'Lower a rule to warning' },
-  { long: '--preset', description: 'Role-based rule bundle', values: PRESET_NAMES },
-  { long: '--interactive', short: '-i', description: 'Full-screen dashboard of the findings' },
-  { long: '--lsp', description: 'Run as a Language Server on stdio' },
-  { long: '--quiet', short: '-q', description: 'Report errors only' },
-  { long: '--show-help-urls', description: 'Print the spec link for each finding' },
-  { long: '--no-suggestions', description: 'Hide diagnostic suggestions' },
-  { long: '--check-network', description: 'Verify accounts and endpoints online' },
-  { long: '--audit-quorum', description: 'Solve declared quorum sets for split-brain risk' },
-  { long: '--verify-sep10', description: 'Verify SEP-10 nonce replay resistance' },
-  { long: '--crawl-peers', description: 'Discover and audit overlay peers' },
-  { long: '--verify-dnssec', description: 'Compare DNSSEC-validating DNS resolvers' },
-  { long: '--check-contracts', description: 'Verify Soroban contracts on chain' },
-  { long: '--rpc-url', description: 'Soroban RPC endpoint', takesValue: true },
-  { long: '--soroban-rpc', description: 'Soroban RPC endpoint (alias)', takesValue: true },
-  { long: '--mock-fixtures', description: 'Serve network checks from fixtures', takesValue: true },
-  { long: '--serve-mock', description: 'Run a local mock anchor server' },
-  { long: '--webhook-slack', description: 'Slack webhook URL', takesValue: true },
-  { long: '--webhook-discord', description: 'Discord webhook URL', takesValue: true },
-  { long: '--badge-svg', description: 'Write an SVG compliance badge', takesValue: true },
-  { long: '--badge-json', description: 'Write a Shields.io JSON endpoint', takesValue: true },
-  { long: '--export-ap-config', description: 'Export Anchor Platform YAML config' },
-  { long: '--generate-openapi', description: 'Write an OpenAPI 3.1 spec', takesValue: true },
-  { long: '--graph', description: 'Generate an architecture diagram', values: GRAPH_FORMATS },
-  { long: '--graph-contracts', description: 'Include Soroban contracts in the diagram' },
-  { long: '--graph-validators', description: 'Include validators in the diagram' },
-  { long: '--graph-color', description: 'Color diagram nodes by protocol type' },
-  { long: '--policy', description: 'Evaluate an enterprise policy file', takesValue: true },
-  { long: '--json-schema', description: 'Print a JSON Schema for stellar.toml' },
-  { long: '--color', description: 'Force colour on' },
-  { long: '--no-color', description: 'Force colour off' },
-  { long: '--list-rules', description: 'Print every rule and exit' },
-  {
-    long: '--completion',
-    description: 'Print a shell completion script',
-    values: COMPLETION_SHELLS,
-  },
-  { long: '--version', short: '-v', description: 'Print the version' },
-  { long: '--help', short: '-h', description: 'Print usage' },
-];
-
-/** Rule-override flags, which complete to the registered rule ids. */
-const RULE_FLAGS = ['--off', '--error', '--warn'] as const;
 
 function ruleIds(rules: Rule[]): string[] {
   return rules.map((rule) => rule.id).sort();
@@ -142,6 +71,12 @@ export function generateCompletion(shell: CompletionShell, rules: Rule[]): strin
       return zshCompletion(rules);
     case 'fish':
       return fishCompletion(rules);
+    case 'powershell':
+      return generatePowerShellCompletion(rules);
+    case 'nushell':
+      return generateNushellCompletion(rules);
+    case 'elvish':
+      return generateElvishCompletion(rules);
   }
 }
 

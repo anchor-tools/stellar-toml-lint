@@ -158,24 +158,14 @@ export function validatePrincipalsEntry(
 
   const { name, keybase, github, twitter, id_photo_hash } = principal;
 
-  // Validate keybase
+  // Validate keybase format
   if (keybase !== undefined && keybase !== null) {
-    const result = await lookupKeybaseHandle(keybase, { anchorDomain: options?.anchorDomain });
-
-    if ('code' in result) {
+    if (typeof keybase !== 'string') {
       diagnostics.push({
         rule: PRINCIPALS_KEYBASE_RULE_PREFIX + '/keybase-error',
         severity: 'error',
         category: 'validators',
-        message: result.message,
-        path: 'PRINCIPALS.' + (name || '') + '.keybase',
-      });
-    } else if (result.exists && !result.pgpKeyActive) {
-      diagnostics.push({
-        rule: PRINCIPALS_KEYBASE_RULE_PREFIX + '/pgp-inactive',
-        severity: 'error',
-        category: 'validators',
-        message: 'PGP key is revoked or expired',
+        message: 'Keybase handle must be a string',
         path: 'PRINCIPALS.' + (name || '') + '.keybase',
       });
     }

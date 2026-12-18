@@ -9,10 +9,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(here, '..', 'dist', 'cli.js');
 
 describe('Watch mode', () => {
-  // Written to a temp directory: test/fixtures is swept by the glob tests,
-  // and a new fixture there would change the file counts they assert.
-  let watchDir: string;
-  let watchFixture: string;
+  // Each run gets its own file: the suite is collected twice (test/ and the
+  // tests/ symlink), and two workers sharing one fixture would rewrite or
+  // delete it under each other's watcher.
+  let watchDir = '';
+  let watchFixture = '';
 
   beforeAll(async () => {
     watchDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stellar-toml-lint-watch-'));
@@ -21,11 +22,7 @@ describe('Watch mode', () => {
   });
 
   afterAll(async () => {
-    try {
-      await fs.rm(watchDir, { recursive: true, force: true });
-    } catch {
-      /* ignore */
-    }
+    await fs.rm(watchDir, { recursive: true, force: true });
   });
 
   it('runs indefinitely when --watch is provided and re-evaluates', async () => {
@@ -63,25 +60,30 @@ describe('Watch mode', () => {
     });
 
     let outputCount = 0;
+    let rewrites: NodeJS.Timeout | undefined;
     const success = await new Promise<boolean>((resolve) => {
       child.stdout.on('data', (data: Buffer) => {
         const chunk = data.toString();
         if (chunk.includes('watch.toml')) {
           outputCount++;
           if (outputCount === 1) {
-            // First evaluation occurred; modify the file to trigger a reload.
-            setTimeout(async () => {
-              await fs.writeFile(watchFixture, 'VERSION="3.0.0"\\n');
-            }, 100);
+            // First evaluation occurred. The watcher is armed only after it,
+            // so keep modifying the file until a reload is observed rather
+            // than betting on a single write landing after the watcher.
+            let version = 3;
+            rewrites = setInterval(() => {
+              void fs.writeFile(watchFixture, `VERSION="${version++}.0.0"\n`);
+            }, 250);
           } else if (outputCount === 2) {
             // Second evaluation occurred.
             resolve(true);
           }
         }
       });
-      setTimeout(() => resolve(false), 4000);
+      setTimeout(() => resolve(false), 15000);
     });
 
+    clearInterval(rewrites);
     child.kill('SIGKILL');
     expect(success).toBe(true);
   });
