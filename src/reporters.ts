@@ -2,6 +2,7 @@ import type { Diagnostic, LintResult, Severity } from './types.js';
 import { CWE_BY_RULE, CWE_TAXA } from './spec.js';
 
 export { formatHtml } from './reporters/html.js';
+export { formatUnixErrorformat } from './reporters/unixErrorformat.js';
 export { formatJournald, formatSyslog } from './telemetry/syslogSink.js';
 
 /** Minimal ANSI helpers. Avoids a dependency for what is a dozen escape codes. */
@@ -518,6 +519,31 @@ function escapeMarkdown(s: string): string {
  */
 function escapeMarkdownCell(s: string): string {
   return s.replace(/\|/g, '\\|').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, ' ');
+}
+
+/**
+ * Compact flat records for native structured pipelines.
+ *
+ * Nushell's `from json` and PowerShell's `ConvertFrom-Json | Format-Table`
+ * render an array of flat objects far better than a nested report object. Each
+ * diagnostic becomes one object with stable scalar columns, and the output is
+ * a single compact JSON document (no pretty-printing whitespace).
+ */
+export function formatTableJson(result: LintResult, filename = 'stellar.toml'): string {
+  const records = result.diagnostics.map((d) => ({
+    file: filename,
+    line: d.position?.line ?? null,
+    column: d.position?.column ?? null,
+    severity: d.severity,
+    rule: d.rule,
+    category: d.category,
+    message: d.message,
+    path: d.path ?? null,
+    suggestion: d.suggestion ?? null,
+    helpUri: d.helpUri ?? null,
+    fixable: d.fix !== undefined,
+  }));
+  return `${JSON.stringify(records)}\n`;
 }
 
 /** Newline-delimited JSON for streaming analysis. */

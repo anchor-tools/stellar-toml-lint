@@ -91,9 +91,11 @@ describe('generateCompletion', () => {
 });
 
 describe('isCompletionShell', () => {
-  it('accepts bash, zsh, and fish and rejects anything else', () => {
+  it('accepts every supported shell and rejects anything else', () => {
     for (const shell of COMPLETION_SHELLS) expect(isCompletionShell(shell)).toBe(true);
-    expect(isCompletionShell('powershell')).toBe(false);
+    expect(isCompletionShell('powershell')).toBe(true);
+    expect(isCompletionShell('nushell')).toBe(true);
+    expect(isCompletionShell('elvish')).toBe(true);
     expect(isCompletionShell('unknown')).toBe(false);
   });
 });

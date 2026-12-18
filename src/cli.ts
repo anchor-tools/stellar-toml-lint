@@ -12,6 +12,7 @@ import { createReadStream, watch } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import process from 'node:process';
+import { COMPLIANCE_COMMANDS, COMPLIANCE_USAGE, runComplianceCommand } from './compliance/cli.js';
 import {
   HorizonEffectsWatchdog,
   FileCursorStore,
@@ -64,6 +65,18 @@ import {
 import { formatCiScorecard, formatEnvironmentScorecard } from './gitops/ciScorecard.js';
 import { VaultSecretEngineVerifier } from './gitops/vaultVerifier.js';
 import { checkCorsPreflight } from './network/cors-preflight.js';
+import { HarReplayEngine } from './network/harReplay.js';
+import { TomlInitWizard, isWizardProfile, WIZARD_PROFILES } from './init/wizard.js';
+import {
+  ObservabilityDashboardGenerator,
+  isDashboardTarget,
+  DASHBOARD_TARGETS,
+} from './generators/observabilityDashboards.js';
+import {
+  TypedConfigSchemaExporter,
+  isSchemaFormat,
+  SCHEMA_FORMATS,
+} from './generators/typedConfigSchema.js';
 import {
   formatCheckstyle,
   formatGithub,
@@ -76,8 +89,18 @@ import {
   formatSarif,
   formatSummary,
   formatSyslog,
+  formatTableJson,
   formatText,
+  formatUnixErrorformat,
 } from './reporters.js';
+import { applyFixes } from './fix.js';
+import { RuleExplainer } from './cli/ruleExplainer.js';
+import {
+  INTERACTIVE_TTY_GUIDANCE,
+  InteractiveFixReviewer,
+  assertInteractiveTTY,
+} from './cli/interactiveFixReviewer.js';
+import { RULE_CATEGORIES } from './cli/modernCompletions.js';
 import { expandGlob, hasMagic } from './glob.js';
 import { checkDisplayDecimals, rpcUrlFor } from './rules/display-decimals-audit.js';
 import { checkHorizon } from './rules/horizon-check.js';
@@ -261,10 +284,18 @@ import {
   formatAnchorPlatformYaml,
 } from './generators/anchor-platform.js';
 import { generateOpenApiSpec } from './generators/openapi.js';
+import { generateGraphqlSchema } from './generators/graphql.js';
+import { generateProtobuf } from './generators/protobuf.js';
+import { generateSdkStubs } from './generators/sdkStubs.js';
+import { generateAsyncApi } from './generators/asyncapi.js';
 import { generateDiagram, type GraphFormat } from './generators/diagram.js';
 import { deliverWebhooks, isSupportedWebhookUrl } from './reporters/webhook.js';
 import { runHealthCheck, formatHealthCheckTable } from './health-check.js';
 import { runDashboard, supportsDashboard } from './ui/dashboard.js';
+import { runClockSkewCli } from './resilience/clockSkewAuditor.js';
+import { runIdempotencyCli } from './resilience/idempotencyKeyVerifier.js';
+import { runGenerateSbomCli } from './supply-chain/sbomGenerator.js';
+import { runSriCli } from './supply-chain/sriVerifier.js';
 import { loadPolicy, validatePolicy, evaluatePolicy } from './policy/engine.js';
 import { createFixtureFetch } from './mock-fixtures.js';
 import { runLspServer } from './lsp/server.js';
@@ -336,6 +367,8 @@ type Format =
   | 'html'
   | 'checkstyle'
   | 'markdown'
+  | 'unix'
+  | 'table-json'
   | 'syslog'
   | 'journald'
   | 'columnar';
@@ -347,6 +380,12 @@ interface Cli {
   paths: string[];
   domain?: string;
   format: Format;
+  listRules?: boolean;
+  category?: string;
+  fixableOnly?: boolean;
+  explain?: string;
+  fix?: boolean;
+  fixInteractive?: boolean;
   healthCheck?: boolean;
   strict: boolean;
   watch?: boolean;
@@ -421,6 +460,8 @@ interface Cli {
   graphColorByProtocol?: boolean;
   policy?: string;
   mockFixtures?: string;
+  recordHar?: string;
+  replayHar?: string;
   lsp?: boolean;
   sortKeys?: boolean;
   dryRun?: boolean;
@@ -459,6 +500,14 @@ USAGE
                                          passes the pattern through instead of
                                          expanding it (or failing to)
   stellar-toml-lint --domain <domain>    Fetch and lint https://<domain>/.well-known/stellar.toml
+  stellar-toml-lint audit-clock-skew --domain <domain>
+                                         Audit server clock drift and SEP-10 windows
+  stellar-toml-lint audit-idempotency --url <url> [--sandbox]
+                                         Verify POST Idempotency-Key behavior
+  stellar-toml-lint generate-sbom --format cyclonedx|spdx [--out <file.json>]
+                                         Emit a CycloneDX 1.5 or SPDX 2.3 SBOM
+  stellar-toml-lint audit-sri --url <interactive_url>
+                                         Verify Subresource Integrity on SEP-24 assets
   cat stellar.toml | stellar-toml-lint - Lint stdin
   stellar-toml-lint --sort-keys [file...]
                                          Reorder table keys into canonical order
@@ -596,8 +645,9 @@ OPTIONS
   -d, --domain <domain>   Domain serving the file. Enables CORS, content-type and
                           ORG_URL same-domain checks. Fetches unless files are given.
   -f, --format <fmt>      text (default), json, ndjson, sarif, github, junit, html,
-                          checkstyle, markdown (for GitHub step summaries),
-                          syslog (RFC 5424), or journald (JSON lines for systemd)
+                          checkstyle, markdown, unix (Vim/Emacs errorformat),
+                          table-json, syslog (RFC 5424), journald (JSON lines for systemd),
+                          or columnar (Arrow JSON)
       --strict            Treat warnings as errors
       --max-warnings <n>  Fail if warnings exceed n
       --snapshot <file>   Fail only on findings not in this committed baseline
@@ -822,7 +872,14 @@ OPTIONS
                           to stdout, for editor autocompletion via schema
                           associations
       --color / --no-color
-      --list-rules        Print every rule and exit
+      --list-rules [--category <cat>] [--fixable-only]
+                          Print every rule (or a filtered subset) and exit
+      --explain <rule-id> Explain one rule with severity, spec link, and
+                          invalid/valid examples; --format json|markdown
+                          renders machine-readable documentation
+      --fix               Apply every mechanically safe autofix in place
+      --fix-interactive   Review each autofix hunk before writing changes
+                          (requires an interactive terminal)
 
 test-kms-signer OPTIONS
   --key-id <id>       AWS KMS ARN, GCP Cloud KMS resource name, or Azure Key
@@ -840,7 +897,8 @@ test-kms-signer OPTIONS
                       Serve the Horizon audit from recorded JSON fixtures
   --json              Emit the report as JSON
 
-      --completion <sh>   Print a shell completion script for bash, zsh, or fish
+      --completion <sh>   Print a shell completion script for bash, zsh, fish,
+                          powershell, nushell, or elvish
                           (e.g. eval "$(stellar-toml-lint --completion zsh)")
   -v, --version
   -h, --help
@@ -934,9 +992,11 @@ HORIZON COMMANDS
   stellar-toml-lint verify-ledger-chain --file <ledger.xdr.gz>
                           Verify LedgerHeaderHistoryEntry hash-chain continuity
 
+${COMPLIANCE_USAGE}
 ${SUPPLY_CHAIN_USAGE}`;
 
 const SUBCOMMANDS = new Set([
+  ...COMPLIANCE_COMMANDS,
   'audit-reserves',
   'audit-rpc-feestats',
   'audit-horizon-assets',
@@ -952,6 +1012,15 @@ const SUBCOMMANDS = new Set([
   'spec-matrix',
   'chaos-proxy',
   'audit-zero-rtt',
+  'precompute-contract-id',
+  'decode-trace',
+  'audit-storage-keys',
+  'audit-timelock',
+  'audit-vault-inflation',
+  'audit-paymaster',
+  'audit-scval',
+  'audit-oracle-median',
+  'plan-restore',
   ...SUPPLY_CHAIN_COMMANDS,
 ]);
 
@@ -4004,6 +4073,20 @@ async function ciScorecardCommand(args: string[]): Promise<number> {
 }
 
 async function main(argv: string[]): Promise<number> {
+  if (argv[0] === '--mcp') {
+    const { StellarTomlMcpServer } = await import('./mcp/server.js');
+    const server = new StellarTomlMcpServer();
+    server.start();
+    await new Promise<void>((resolveClose) => {
+      process.stdin.on('end', () => resolveClose());
+      process.stdin.resume();
+    });
+    return 0;
+  }
+  if (argv[0] === 'audit-clock-skew') return runClockSkewCli(argv.slice(1));
+  if (argv[0] === 'audit-idempotency') return runIdempotencyCli(argv.slice(1));
+  if (argv[0] === 'generate-sbom') return runGenerateSbomCli(argv.slice(1));
+  if (argv[0] === 'audit-sri') return runSriCli(argv.slice(1));
   if (argv[0] !== undefined && AUDIT_COMMANDS.has(argv[0])) {
     return runAuditCommand(argv);
   }
@@ -4103,6 +4186,10 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'ci-scorecard') return ciScorecardCommand(argv.slice(1));
   if (argv[0] === 'generate-terraform') return generateTerraformCommand(argv.slice(1));
   if (argv[0] === 'generate-collection') return generateCollectionCommand(argv.slice(1));
+  if (argv[0] === 'generate-graphql') return generateGraphqlCommand(argv.slice(1));
+  if (argv[0] === 'generate-proto') return generateProtoCommand(argv.slice(1));
+  if (argv[0] === 'generate-sdk') return generateSdkCommand(argv.slice(1));
+  if (argv[0] === 'generate-asyncapi') return generateAsyncapiCommand(argv.slice(1));
   if (argv[0] === 'verify-deeplinks') return verifyDeepLinksCommand(argv.slice(1));
   if (argv.includes('--serve-rpc')) return serveRpcCommand(argv);
   if (argv[0] === 'audit-validator-rotation') return auditValidatorRotationCommand(argv.slice(1));
@@ -4115,6 +4202,9 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'audit-dockerfile') return auditContainer(argv.slice(1));
   if (argv[0] === 'format') return formatCommand(argv.slice(1));
   if (argv[0] === 'diff') return diffCommand(argv.slice(1));
+  if (argv[0] === 'init') return initCommand(argv.slice(1));
+  if (argv[0] === 'generate-dashboards') return generateDashboardsCommand(argv.slice(1));
+  if (argv[0] === 'export-schema') return exportSchemaCommand(argv.slice(1));
   let cli: Cli;
   try {
     const parsed = parseArgs(argv);
@@ -4122,6 +4212,13 @@ async function main(argv: string[]): Promise<number> {
     cli = parsed;
   } catch (error) {
     process.stderr.write(`${message(error)}\n\nRun with --help for usage.\n`);
+    return 2;
+  }
+
+  if (cli.fix && cli.fixInteractive) {
+    process.stderr.write(
+      'Use either --fix or --fix-interactive, not both.\n\nRun with --help for usage.\n',
+    );
     return 2;
   }
 
@@ -4144,6 +4241,55 @@ async function main(argv: string[]): Promise<number> {
   }
 
   const color = cli.color ?? shouldUseColor();
+
+  if (cli.explain !== undefined) {
+    if (cli.format !== 'text' && cli.format !== 'json' && cli.format !== 'markdown') {
+      process.stderr.write(
+        `--explain supports --format text, json, or markdown, not "${cli.format}".\n`,
+      );
+      return 2;
+    }
+    try {
+      process.stdout.write(new RuleExplainer().explain(cli.explain, { format: cli.format, color }));
+    } catch (error) {
+      process.stderr.write(`${message(error)}\n`);
+      return 2;
+    }
+    return 0;
+  }
+
+  if (cli.listRules) {
+    const explainer = new RuleExplainer();
+    const options = {
+      ...(cli.category !== undefined ? { category: cli.category } : {}),
+      ...(cli.fixableOnly ? { fixableOnly: true } : {}),
+    };
+    if (cli.format === 'json') {
+      process.stdout.write(`${JSON.stringify(explainer.listDocs(options), null, 2)}\n`);
+    } else if (cli.format === 'markdown') {
+      const lines = explainer
+        .listDocs(options)
+        .map((doc) => `- \`${doc.id}\` (${doc.severity}) — ${doc.summary}`);
+      process.stdout.write(`${lines.join('\n')}\n`);
+    } else if (cli.format === 'text') {
+      process.stdout.write(explainer.list({ ...options, color }));
+    } else {
+      process.stderr.write(
+        `--list-rules supports --format text, json, or markdown, not "${cli.format}".\n`,
+      );
+      return 2;
+    }
+    return 0;
+  }
+
+  if (cli.fixInteractive) {
+    try {
+      assertInteractiveTTY(process.stdin, process.stdout);
+    } catch {
+      process.stderr.write(`${INTERACTIVE_TTY_GUIDANCE}\n`);
+      return 2;
+    }
+  }
 
   if (cli.sortKeys) return sortKeysCommand(cli, color);
   if (cli.detectOrphans || cli.pruneOrphaned) return orphanCommand(cli, color);
@@ -4193,16 +4339,26 @@ async function main(argv: string[]): Promise<number> {
     let strict = cli.strict;
     let maxWarnings = cli.maxWarnings;
 
+    let harRecorder: HarReplayEngine | undefined;
     try {
-      // Fixture mode replaces the transport for every network-bound check, so a
-      // hermetic run can never reach the internet by accident.
+      // Fixture / HAR replay mode replaces the transport for every network-bound
+      // check, so a hermetic run can never reach the internet by accident.
       const assetCache = process.env[ASSET_CACHE_ENV];
-      const fetchImpl =
-        cli.mockFixtures !== undefined
-          ? createFixtureFetch(cli.mockFixtures)
-          : assetCache
-            ? createAssetCacheFetch(fetch, resolve(assetCache))
-            : fetch;
+      let fetchImpl: typeof fetch;
+      if (cli.replayHar !== undefined) {
+        const engine = await HarReplayEngine.fromFile(cli.replayHar);
+        fetchImpl = engine.createReplayFetch();
+      } else if (cli.mockFixtures !== undefined) {
+        fetchImpl = createFixtureFetch(cli.mockFixtures);
+      } else if (assetCache) {
+        fetchImpl = createAssetCacheFetch(fetch, resolve(assetCache));
+      } else {
+        fetchImpl = fetch;
+      }
+      if (cli.recordHar !== undefined) {
+        harRecorder = new HarReplayEngine();
+        fetchImpl = harRecorder.createRecordingFetch(fetchImpl);
+      }
 
       if (cli.auditIac !== undefined) {
         const { issues } = new IacDeploymentValidator().audit(cli.auditIac);
@@ -4348,14 +4504,49 @@ async function main(argv: string[]): Promise<number> {
           maxWarnings ??= config.maxWarnings;
           const rules = { ...config.rules, ...cli.rules };
 
-          const source = path === '-' ? await readStdin() : await readFile(path, 'utf8');
-          let fileResult = lint(source, {
+          let source = path === '-' ? await readStdin() : await readFile(path, 'utf8');
+          const lintOptions = {
             strict: fileStrict,
             rules,
             checkNetwork: cli.checkNetwork,
             ...(cli.domain ? { domain: cli.domain } : {}),
             ...pluginOptions,
-          });
+          };
+          let fileResult = lint(source, lintOptions);
+
+          if ((cli.fix || cli.fixInteractive) && path === '-') {
+            throw new Error(
+              '--fix and --fix-interactive need a file path; there is nowhere to write stdin fixes.',
+            );
+          }
+          if (cli.fixInteractive) {
+            const reviewer = new InteractiveFixReviewer({
+              input: process.stdin,
+              output: process.stdout,
+              color,
+              path,
+            });
+            const review = await reviewer.review(source, fileResult.diagnostics);
+            if (review.aborted) {
+              process.stdout.write('Aborted; no files were changed.\n');
+              return 0;
+            }
+            if (review.changed) {
+              await writeFile(path, review.content, 'utf8');
+              source = review.content;
+              fileResult = lint(source, lintOptions);
+              process.stdout.write(`Applied ${review.approvedHunks.length} hunk(s) to ${path}.\n`);
+            } else if (fileResult.diagnostics.some((diagnostic) => diagnostic.fix !== undefined)) {
+              process.stdout.write(`No hunks applied; ${path} is unchanged.\n`);
+            }
+          } else if (cli.fix) {
+            const fixed = applyFixes(source, fileResult.diagnostics);
+            if (fixed !== source) {
+              await writeFile(path, fixed, 'utf8');
+              source = fixed;
+              fileResult = lint(source, lintOptions);
+            }
+          }
 
           if (cli.auditSecrets) {
             const halted = await auditSecretsOrHalt(fileResult.parsed, source, rules);
@@ -4529,6 +4720,10 @@ async function main(argv: string[]): Promise<number> {
     } catch (error) {
       process.stderr.write(`${message(error)}\n`);
       return 2;
+    } finally {
+      if (harRecorder && cli.recordHar !== undefined) {
+        await harRecorder.saveToFile(cli.recordHar);
+      }
     }
 
     const firstResult = results[0]?.result;
@@ -4870,6 +5065,10 @@ function render(
       return formatCheckstyle(result, name, VERSION);
     case 'markdown':
       return formatMarkdown(result, name);
+    case 'unix':
+      return formatUnixErrorformat(result, name);
+    case 'table-json':
+      return formatTableJson(result, name);
     case 'syslog':
       return formatSyslog(result, name, { domain: cli.domain });
     case 'journald':
@@ -5005,8 +5204,35 @@ function parseArgs(argv: string[]): Cli | 'handled' {
         return 'handled';
 
       case '--list-rules':
-        process.stdout.write(listRules());
-        return 'handled';
+        cli.listRules = true;
+        break;
+
+      case '--category': {
+        const value = requireValue(argv, ++i, arg);
+        if (!(RULE_CATEGORIES as readonly string[]).includes(value)) {
+          throw new Error(
+            `Unknown rule category "${value}". Expected one of: ${RULE_CATEGORIES.join(', ')}.`,
+          );
+        }
+        cli.category = value;
+        break;
+      }
+
+      case '--fixable-only':
+        cli.fixableOnly = true;
+        break;
+
+      case '--explain':
+        cli.explain = requireValue(argv, ++i, arg);
+        break;
+
+      case '--fix':
+        cli.fix = true;
+        break;
+
+      case '--fix-interactive':
+        cli.fixInteractive = true;
+        break;
 
       case '--json-schema':
         process.stdout.write(`${JSON.stringify(getTomlJsonSchema(), null, 2)}\n`);
@@ -5015,7 +5241,9 @@ function parseArgs(argv: string[]): Cli | 'handled' {
       case '--completion': {
         const shell = requireValue(argv, i + 1, arg);
         if (!isCompletionShell(shell)) {
-          throw new Error(`Unknown shell "${shell}". Expected bash, zsh, or fish.`);
+          throw new Error(
+            `Unknown shell "${shell}". Expected bash, zsh, fish, powershell, nushell, or elvish.`,
+          );
         }
         process.stdout.write(generateCompletion(shell, allRules));
         return 'handled';
@@ -5055,7 +5283,7 @@ function parseArgs(argv: string[]): Cli | 'handled' {
         const value = requireValue(argv, ++i, arg);
         if (!isFormat(value)) {
           throw new Error(
-            `Unknown format "${value}". Expected text, json, ndjson, sarif, github, junit, html, checkstyle, markdown, syslog, or journald.`,
+            `Unknown format "${value}". Expected text, json, ndjson, sarif, github, junit, html, checkstyle, markdown, unix, table-json, syslog, journald, or columnar.`,
           );
         }
         cli.format = value;
@@ -5295,6 +5523,14 @@ function parseArgs(argv: string[]): Cli | 'handled' {
 
       case '--mock-fixtures':
         cli.mockFixtures = requireValue(argv, ++i, arg);
+        break;
+
+      case '--record-har':
+        cli.recordHar = requireValue(argv, ++i, arg);
+        break;
+
+      case '--replay-har':
+        cli.replayHar = requireValue(argv, ++i, arg);
         break;
 
       case '--run-sandboxed-plugin':
@@ -5601,7 +5837,350 @@ async function runSubcommand(command: string, argv: string[]): Promise<number> {
       return runChaosProxySubcommand(argv);
     case 'audit-zero-rtt':
       return runAuditZeroRttSubcommand(argv);
+    case 'precompute-contract-id': {
+      const { ContractAddressPrecomputeVerifier, assetFromParts } =
+        await import('./soroban/addressPrecomputeVerifier.js');
+      const args = parseSubcommandArgs(argv, [
+        '--deployer',
+        '--salt',
+        '--network',
+        '--constructor-args-xdr',
+        '--asset',
+        '--issuer',
+      ]);
+      const verifier = new ContractAddressPrecomputeVerifier();
+      const network = args.values.get('--network') ?? 'public';
+      const assetCode = args.values.get('--asset');
+      if (assetCode !== undefined) {
+        const asset = assetFromParts(assetCode, args.values.get('--issuer'));
+        if (asset === undefined) throw new Error('Invalid --asset/--issuer pair.');
+        process.stdout.write(`${verifier.precomputeAsset(asset, network)}\n`);
+        return 0;
+      }
+      const deployer = args.values.get('--deployer');
+      const salt = args.values.get('--salt');
+      if (deployer === undefined || salt === undefined) {
+        throw new Error('Provide --deployer and --salt (or --asset).');
+      }
+      const result = verifier.precomputeAddress({
+        networkPassphrase: network,
+        deployer,
+        saltHex: salt,
+        ...(args.values.get('--constructor-args-xdr') !== undefined
+          ? { constructorArgsXdr: args.values.get('--constructor-args-xdr') as string }
+          : {}),
+      });
+      process.stdout.write(
+        JSON.stringify(
+          result,
+          (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+          2,
+        ) + '\n',
+      );
+      return 0;
+    }
+    case 'decode-trace': {
+      const { decodeTrace, renderTraceText, reportToJson } =
+        await import('./soroban/diagnosticTraceDecoder.js');
+      const args = parseSubcommandArgs(argv, ['--events', '--spec'], ['--json']);
+      const eventsFile = args.values.get('--events');
+      if (eventsFile === undefined) throw new Error('Provide --events <file.json>.');
+      const raw = JSON.parse(await readFile(eventsFile, 'utf8')) as unknown;
+      const events = Array.isArray(raw)
+        ? (raw as string[])
+        : Array.isArray((raw as { events?: unknown }).events)
+          ? (raw as { events: string[] }).events
+          : Array.isArray((raw as { diagnosticEvents?: unknown }).diagnosticEvents)
+            ? (raw as { diagnosticEvents: string[] }).diagnosticEvents
+            : undefined;
+      if (events === undefined)
+        throw new Error('Events file must contain an array of base64 DiagnosticEvent XDR.');
+      const specPath = args.values.get('--spec');
+      const specWasm = specPath === undefined ? undefined : await readFile(specPath);
+      const report = decodeTrace(events, {
+        ...(specWasm !== undefined ? { specWasm } : {}),
+      });
+      if (args.booleans.has('--json')) {
+        process.stdout.write(JSON.stringify(reportToJson(report), null, 2) + '\n');
+      } else {
+        process.stdout.write(
+          renderTraceText(report, { color: process.env.NO_COLOR === undefined }) + '\n',
+        );
+      }
+      return report.failedLeaf !== undefined || report.errors.length > 0 ? 1 : 0;
+    }
+    case 'audit-storage-keys': {
+      const { analyzeEntryKeys, analyzeWasmStorageKeys, compareWasmStorageLayouts } =
+        await import('./soroban/storageNamespaceAnalyzer.js');
+      const args = parseSubcommandArgs(argv, ['--wasm', '--compare', '--keys'], ['--json']);
+      const wasmPath = args.values.get('--wasm');
+      const keysPath = args.values.get('--keys');
+      if (wasmPath === undefined && keysPath === undefined) {
+        throw new Error('Provide --wasm <file.wasm> or --keys <keys.json>.');
+      }
+      const output: Record<string, unknown> = {};
+      let hasFindings = false;
+      if (wasmPath !== undefined) {
+        const analysis = analyzeWasmStorageKeys(await readFile(wasmPath));
+        output.analysis = analysis;
+        hasFindings ||= !analysis.clean;
+        const comparePath = args.values.get('--compare');
+        if (comparePath !== undefined) {
+          const diff = compareWasmStorageLayouts(
+            await readFile(wasmPath),
+            await readFile(comparePath),
+          );
+          output.compare = diff;
+          hasFindings ||= !diff.compatible;
+        }
+      }
+      if (keysPath !== undefined) {
+        const raw = JSON.parse(await readFile(keysPath, 'utf8')) as unknown;
+        if (!Array.isArray(raw))
+          throw new Error('--keys file must contain a JSON array of entries.');
+        const { analysis } = analyzeEntryKeys(raw as Parameters<typeof analyzeEntryKeys>[0]);
+        output.keys = analysis;
+        hasFindings ||= !analysis.clean;
+      }
+      if (args.booleans.has('--json')) {
+        process.stdout.write(
+          JSON.stringify(
+            output,
+            (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+            2,
+          ) + '\n',
+        );
+      } else {
+        process.stdout.write(JSON.stringify(output, null, 2) + '\n');
+      }
+      return hasFindings ? 1 : 0;
+    }
+    case 'audit-timelock': {
+      const { auditTimelock } = await import('./soroban/timelockVerifier.js');
+      const args = parseSubcommandArgs(argv, ['--config', '--now'], ['--json']);
+      const configPath = args.values.get('--config');
+      if (configPath === undefined) throw new Error('Provide --config <timelock.json>.');
+      const config = JSON.parse(await readFile(configPath, 'utf8')) as Parameters<
+        typeof auditTimelock
+      >[0];
+      const now = args.values.get('--now');
+      const result = auditTimelock(config, now === undefined ? {} : { now: Number(now) });
+      const json = JSON.stringify(
+        result,
+        (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+        2,
+      );
+      if (args.booleans.has('--json')) process.stdout.write(json + '\n');
+      else {
+        process.stdout.write(
+          `Timelock audit: ${result.compliant ? 'compliant' : 'issues found'}\n`,
+        );
+        for (const diagnostic of result.diagnostics) {
+          process.stdout.write(`- [${diagnostic.severity}] ${diagnostic.message}\n`);
+        }
+        for (const timeline of result.timelines) {
+          process.stdout.write(
+            `- proposal ${timeline.id ?? timeline.hash.slice(0, 12)}: ${timeline.status}, executable in ${timeline.secondsUntilExecutable}s, expires in ${timeline.secondsUntilExpiry}s\n`,
+          );
+        }
+      }
+      return result.compliant ? 0 : 1;
+    }
+    case 'audit-vault-inflation': {
+      const { auditVaultInflation } = await import('./soroban/vaultInflationAuditor.js');
+      const args = parseSubcommandArgs(argv, ['--config'], ['--json']);
+      const configPath = args.values.get('--config');
+      if (configPath === undefined) throw new Error('Provide --config <vault-sim.json>.');
+      const config = JSON.parse(await readFile(configPath, 'utf8')) as Parameters<
+        typeof auditVaultInflation
+      >[0];
+      const result = auditVaultInflation(config);
+      const json = JSON.stringify(
+        result,
+        (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+        2,
+      );
+      if (args.booleans.has('--json')) process.stdout.write(json + '\n');
+      else {
+        process.stdout.write(
+          `Vault classification: ${result.classification} (safe: ${result.safe})\n`,
+        );
+        for (const diagnostic of result.diagnostics) {
+          process.stdout.write(`- [${diagnostic.severity}] ${diagnostic.message}\n`);
+        }
+        for (const step of result.remediation) process.stdout.write(`  remedy: ${step}\n`);
+      }
+      return result.safe ? 0 : 1;
+    }
+    case 'audit-paymaster': {
+      const { auditPaymaster } = await import('./soroban/paymasterVerifier.js');
+      const args = parseSubcommandArgs(argv, ['--policy', '--xdr', '--current-ledger'], ['--json']);
+      const policyPath = args.values.get('--policy');
+      if (policyPath === undefined) throw new Error('Provide --policy <policy.json>.');
+      const policy = JSON.parse(await readFile(policyPath, 'utf8')) as Parameters<
+        typeof auditPaymaster
+      >[0];
+      const xdrPath = args.values.get('--xdr');
+      const envelopeXdr = xdrPath === undefined ? undefined : await readFile(xdrPath, 'utf8');
+      const result = auditPaymaster(
+        policy,
+        envelopeXdr?.trim(),
+        Number(args.values.get('--current-ledger') ?? 0),
+      );
+      const json = JSON.stringify(
+        result,
+        (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+        2,
+      );
+      if (args.booleans.has('--json')) process.stdout.write(json + '\n');
+      else {
+        process.stdout.write(`Paymaster rating: ${result.rating} (safe: ${result.safe})\n`);
+        for (const invocation of result.invocations) {
+          process.stdout.write(`- invoke ${invocation.contractId}.${invocation.functionName}\n`);
+        }
+        for (const diagnostic of result.diagnostics) {
+          process.stdout.write(`- [${diagnostic.severity}] ${diagnostic.message}\n`);
+        }
+      }
+      return result.safe ? 0 : 1;
+    }
+    case 'audit-scval': {
+      const { scanScValXdr, scanResultDiagnostics } = await import('./soroban/scValDosGuard.js');
+      const args = parseSubcommandArgs(
+        argv,
+        ['--xdr', '--max-depth', '--max-nodes', '--max-bytes'],
+        ['--json'],
+      );
+      const xdrInput = args.values.get('--xdr');
+      if (xdrInput === undefined) throw new Error('Provide --xdr <base64>.');
+      const readPositive = (flag: string): number | undefined => {
+        const raw = args.values.get(flag);
+        if (raw === undefined) return undefined;
+        const value = Number(raw);
+        if (!Number.isInteger(value) || value <= 0) throw new Error(`Invalid ${flag} value.`);
+        return value;
+      };
+      const maxDepth = readPositive('--max-depth');
+      const maxNodes = readPositive('--max-nodes');
+      const maxBytes = readPositive('--max-bytes');
+      const result = scanScValXdr(xdrInput, {
+        ...(maxDepth !== undefined ? { maxDepth } : {}),
+        ...(maxNodes !== undefined ? { maxNodes } : {}),
+        ...(maxBytes !== undefined ? { maxBytes } : {}),
+      });
+      const diagnostics = scanResultDiagnostics(result);
+      if (args.booleans.has('--json')) {
+        process.stdout.write(JSON.stringify({ result, diagnostics }, null, 2) + '\n');
+      } else {
+        process.stdout.write(
+          `ScVal scan: ${result.safe ? 'safe' : 'unsafe'} (nodes ${result.nodeCount}, depth ${result.maxDepthSeen}, bytes ${result.bytes})\n`,
+        );
+        for (const finding of result.findings) {
+          process.stdout.write(`- ${finding.kind} at ${finding.offset}: ${finding.message}\n`);
+        }
+      }
+      return result.safe ? 0 : 1;
+    }
+    case 'audit-oracle-median': {
+      const { auditOracleMedianizer } = await import('./soroban/oracleMedianizerVerifier.js');
+      const args = parseSubcommandArgs(
+        argv,
+        ['--feeds', '--max-deviation-bps', '--min-quorum', '--now', '--heartbeat'],
+        ['--json'],
+      );
+      const feedsPath = args.values.get('--feeds');
+      if (feedsPath === undefined) throw new Error('Provide --feeds <snapshot.json>.');
+      const parsed = JSON.parse(await readFile(feedsPath, 'utf8')) as Record<string, unknown>;
+      const config = {
+        ...parsed,
+        ...(args.values.get('--max-deviation-bps') !== undefined
+          ? { maxDeviationBps: Number(args.values.get('--max-deviation-bps')) }
+          : {}),
+        ...(args.values.get('--min-quorum') !== undefined
+          ? { minQuorum: Number(args.values.get('--min-quorum')) }
+          : {}),
+        ...(args.values.get('--now') !== undefined
+          ? { now: Number(args.values.get('--now')) }
+          : {}),
+        ...(args.values.get('--heartbeat') !== undefined
+          ? { defaultHeartbeatSeconds: Number(args.values.get('--heartbeat')) }
+          : {}),
+      } as Parameters<typeof auditOracleMedianizer>[0];
+      const result = auditOracleMedianizer(config);
+      const json = JSON.stringify(
+        result,
+        (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+        2,
+      );
+      if (args.booleans.has('--json')) process.stdout.write(json + '\n');
+      else {
+        process.stdout.write(
+          `Oracle median: ${result.median} (active ${result.activeCount}/${result.totalCount}, quorum ${result.minQuorum}, met ${result.quorumMet})\n`,
+        );
+        for (const diagnostic of result.diagnostics) {
+          process.stdout.write(`- [${diagnostic.severity}] ${diagnostic.message}\n`);
+        }
+      }
+      return result.safe ? 0 : 1;
+    }
+    case 'plan-restore': {
+      const { RestoreFootprintPlanner } = await import('./soroban/restoreFootprintPlanner.js');
+      const args = parseSubcommandArgs(
+        argv,
+        [
+          '--keys',
+          '--max-entries',
+          '--max-bytes',
+          '--write-fee',
+          '--rent-per-byte',
+          '--base-fee',
+          '--format',
+        ],
+        [],
+      );
+      const keysPath = args.values.get('--keys');
+      if (keysPath === undefined) throw new Error('Provide --keys <archived.json>.');
+      const raw = JSON.parse(await readFile(keysPath, 'utf8')) as unknown;
+      const keys = Array.isArray(raw)
+        ? (raw as Parameters<InstanceType<typeof RestoreFootprintPlanner>['plan']>[0])
+        : ((raw as { keys?: Parameters<InstanceType<typeof RestoreFootprintPlanner>['plan']>[0] })
+            .keys ?? []);
+      if (!Array.isArray(keys))
+        throw new Error('Keys file must contain an array of LedgerKey entries.');
+      const planner = new RestoreFootprintPlanner({
+        ...(args.values.get('--max-entries') !== undefined
+          ? { maxEntriesPerBatch: Number(args.values.get('--max-entries')) }
+          : {}),
+        ...(args.values.get('--max-bytes') !== undefined
+          ? { maxWriteBytesPerBatch: Number(args.values.get('--max-bytes')) }
+          : {}),
+        ...(args.values.get('--write-fee') !== undefined
+          ? { writeLedgerEntryFeeStroops: args.values.get('--write-fee') as string }
+          : {}),
+        ...(args.values.get('--rent-per-byte') !== undefined
+          ? { rentPerByteStroops: args.values.get('--rent-per-byte') as string }
+          : {}),
+        ...(args.values.get('--base-fee') !== undefined
+          ? { baseFeeStroops: args.values.get('--base-fee') as string }
+          : {}),
+      });
+      const plan = planner.plan(keys);
+      const markdown = planner.toMarkdown(plan);
+      if (args.values.get('--format') === 'markdown') {
+        process.stdout.write(markdown + '\n');
+      } else {
+        process.stdout.write(
+          JSON.stringify(
+            { ...plan, markdown },
+            (_, value) => (typeof value === 'bigint' ? value.toString() : value),
+            2,
+          ) + '\n',
+        );
+      }
+      return plan.withinLimits ? 0 : 1;
+    }
     default:
+      if (COMPLIANCE_COMMANDS.has(command)) return runComplianceCommand(command, argv);
       if (SUPPLY_CHAIN_COMMANDS.has(command)) return runSupplyChainCommand(command, argv);
       throw new Error(`Unknown command "${command}".`);
   }
@@ -5814,18 +6393,12 @@ function isFormat(value: string): value is Format {
     value === 'html' ||
     value === 'checkstyle' ||
     value === 'markdown' ||
+    value === 'unix' ||
+    value === 'table-json' ||
     value === 'syslog' ||
     value === 'journald' ||
     value === 'columnar'
   );
-}
-
-function listRules(): string {
-  const width = Math.max(...allRules.map((r) => r.id.length));
-  const lines = allRules.map(
-    (r) => `  ${r.id.padEnd(width)}  ${r.severity.padEnd(7)}  ${r.description}`,
-  );
-  return `${allRules.length} rules\n\n${lines.join('\n')}\n`;
 }
 
 /** Expands a file or directory into the YAML manifests the auditor should read. */
@@ -6116,6 +6689,131 @@ async function monitorSponsor(argv: string[]): Promise<number> {
     process.stderr.write(`Error monitoring sponsor account: ${message(error)}\n`);
     return 2;
   }
+}
+
+async function generateGraphqlCommand(args: string[]): Promise<number> {
+  let tomlPath: string | undefined;
+  let outPath: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--out' && args[i + 1]) outPath = args[++i];
+    else if (!arg.startsWith('-') && !tomlPath) tomlPath = arg;
+  }
+  if (!tomlPath) {
+    process.stderr.write(
+      'Usage: stellar-toml-lint generate-graphql <stellar.toml> [--out <schema.graphql>]\n',
+    );
+    return 2;
+  }
+  const source = await readFile(tomlPath, 'utf8');
+  const { parse } = await import('smol-toml');
+  const doc = parse(source) as Record<string, unknown>;
+  const result = generateGraphqlSchema(doc);
+  if (outPath) {
+    await mkdir(dirname(resolve(outPath)), { recursive: true });
+    await writeFile(outPath, result, 'utf8');
+    process.stdout.write(`Wrote GraphQL SDL to ${outPath}\n`);
+  } else {
+    process.stdout.write(result);
+  }
+  return 0;
+}
+
+async function generateProtoCommand(args: string[]): Promise<number> {
+  let tomlPath: string | undefined;
+  let packageName: string | undefined;
+  let outPath: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--package' && args[i + 1]) packageName = args[++i];
+    else if (arg === '--out' && args[i + 1]) outPath = args[++i];
+    else if (!arg.startsWith('-') && !tomlPath) tomlPath = arg;
+  }
+  let doc: Record<string, unknown> = {};
+  if (tomlPath) {
+    const source = await readFile(tomlPath, 'utf8');
+    const { parse } = await import('smol-toml');
+    doc = parse(source) as Record<string, unknown>;
+  }
+  const result = generateProtobuf(doc, packageName);
+  if (outPath) {
+    await mkdir(dirname(resolve(outPath)), { recursive: true });
+    await writeFile(outPath, result, 'utf8');
+    process.stdout.write(`Wrote Protobuf definition to ${outPath}\n`);
+  } else {
+    process.stdout.write(result);
+  }
+  return 0;
+}
+
+async function generateSdkCommand(args: string[]): Promise<number> {
+  let tomlPath: string | undefined;
+  let lang = 'ts';
+  let outPath: string | undefined;
+  let force = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--lang' && args[i + 1]) lang = args[++i]!;
+    else if (arg === '--out' && args[i + 1]) outPath = args[++i];
+    else if (arg === '--force') force = true;
+    else if (!arg.startsWith('-') && !tomlPath) tomlPath = arg;
+  }
+  if (!tomlPath) {
+    process.stderr.write(
+      'Usage: stellar-toml-lint generate-sdk <stellar.toml> --lang ts|go|rust|python [--out <file>] [--force]\n',
+    );
+    return 2;
+  }
+  const source = await readFile(tomlPath, 'utf8');
+  const { parse } = await import('smol-toml');
+  const doc = parse(source) as Record<string, unknown>;
+  let result: string;
+  try {
+    result = generateSdkStubs(doc, lang, force);
+  } catch (e) {
+    process.stderr.write(`${(e as Error).message}\n`);
+    return 1;
+  }
+  if (outPath) {
+    await mkdir(dirname(resolve(outPath)), { recursive: true });
+    await writeFile(outPath, result, 'utf8');
+    process.stdout.write(`Wrote ${lang} SDK stubs to ${outPath}\n`);
+  } else {
+    process.stdout.write(result);
+  }
+  return 0;
+}
+
+async function generateAsyncapiCommand(args: string[]): Promise<number> {
+  let tomlPath: string | undefined;
+  let format: 'yaml' | 'json' = 'yaml';
+  let outPath: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--format' && args[i + 1]) {
+      const v = args[++i]!;
+      if (v === 'json' || v === 'yaml') format = v;
+    } else if (arg === '--out' && args[i + 1]) outPath = args[++i];
+    else if (!arg.startsWith('-') && !tomlPath) tomlPath = arg;
+  }
+  if (!tomlPath) {
+    process.stderr.write(
+      'Usage: stellar-toml-lint generate-asyncapi <stellar.toml> [--format json|yaml] [--out <file>]\n',
+    );
+    return 2;
+  }
+  const source = await readFile(tomlPath, 'utf8');
+  const { parse } = await import('smol-toml');
+  const doc = parse(source) as Record<string, unknown>;
+  const result = generateAsyncApi(doc, format);
+  if (outPath) {
+    await mkdir(dirname(resolve(outPath)), { recursive: true });
+    await writeFile(outPath, result, 'utf8');
+    process.stdout.write(`Wrote AsyncAPI (${format}) to ${outPath}\n`);
+  } else {
+    process.stdout.write(result);
+  }
+  return 0;
 }
 
 main(process.argv.slice(2))
@@ -6753,4 +7451,157 @@ async function runAuditZeroRttSubcommand(argv: string[]): Promise<number> {
     format === 'json' ? `${JSON.stringify(report, null, 2)}\n` : renderZeroRttReport(report),
   );
   return report.diagnostics.some((d) => d.severity === 'error') ? 1 : 0;
+async function initCommand(args: string[]): Promise<number> {
+  let profile: string | undefined;
+  let nonInteractive = false;
+  let answersFile: string | undefined;
+  let outputPath = 'stellar.toml';
+  let force = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--help' || arg === '-h') {
+      process.stdout.write(
+        'Usage: stellar-toml-lint init [--profile <anchor-sep24|anchor-sep31|validator|soroban-issuer>] [--non-interactive] [--answers <file.json>] [--out <path>] [--force]\n',
+      );
+      return 0;
+    }
+    if (arg === '--profile') {
+      profile = requireValue(args, ++i, arg);
+    } else if (arg === '--non-interactive') {
+      nonInteractive = true;
+    } else if (arg === '--answers') {
+      answersFile = requireValue(args, ++i, arg);
+    } else if (arg === '--out' || arg === '-o') {
+      outputPath = requireValue(args, ++i, arg);
+    } else if (arg === '--force') {
+      force = true;
+    } else {
+      process.stderr.write(`Unknown option for init: ${arg}\n`);
+      return 2;
+    }
+  }
+
+  if (profile !== undefined && !isWizardProfile(profile)) {
+    process.stderr.write(
+      `Invalid profile "${profile}". Expected one of: ${WIZARD_PROFILES.join(', ')}.\n`,
+    );
+    return 2;
+  }
+
+  try {
+    const wizard = new TomlInitWizard();
+    const res = await wizard.run({
+      ...(profile !== undefined ? { profile } : {}),
+      nonInteractive,
+      ...(answersFile !== undefined ? { answersFile } : {}),
+      outputPath,
+      force,
+    });
+    process.stdout.write(`Generated ${res.profile} stellar.toml at ${res.outputPath}\n`);
+    return 0;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+async function generateDashboardsCommand(args: string[]): Promise<number> {
+  let tomlPath: string | undefined;
+  let target: string | undefined;
+  let outPath: string | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--help' || arg === '-h') {
+      process.stdout.write(
+        'Usage: stellar-toml-lint generate-dashboards <stellar.toml> --target <grafana|datadog|otel-collector> [--out <path>]\n',
+      );
+      return 0;
+    }
+    if (arg === '--target') {
+      target = requireValue(args, ++i, arg);
+    } else if (arg === '--out' || arg === '-o') {
+      outPath = requireValue(args, ++i, arg);
+    } else if (!arg.startsWith('-') && tomlPath === undefined) {
+      tomlPath = arg;
+    } else {
+      process.stderr.write(`Unknown option for generate-dashboards: ${arg}\n`);
+      return 2;
+    }
+  }
+
+  if (!tomlPath) {
+    process.stderr.write('Missing required <stellar.toml> path for generate-dashboards.\n');
+    return 2;
+  }
+  if (!target || !isDashboardTarget(target)) {
+    process.stderr.write(
+      `Invalid or missing --target. Expected one of: ${DASHBOARD_TARGETS.join(', ')}.\n`,
+    );
+    return 2;
+  }
+
+  try {
+    const raw = await readFile(tomlPath, 'utf8');
+    const generator = new ObservabilityDashboardGenerator();
+    const rendered = generator.generate(raw, target);
+    if (outPath) {
+      await mkdir(dirname(outPath), { recursive: true });
+      await writeFile(outPath, rendered, 'utf8');
+      process.stdout.write(`Wrote ${target} dashboard artifact to ${outPath}\n`);
+    } else {
+      process.stdout.write(rendered);
+    }
+    return 0;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+async function exportSchemaCommand(args: string[]): Promise<number> {
+  let format: string | undefined;
+  let outPath: string | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--help' || arg === '-h') {
+      process.stdout.write(
+        'Usage: stellar-toml-lint export-schema --format <cue|dhall> [--out <path>]\n',
+      );
+      return 0;
+    }
+    if (arg === '--format') {
+      format = requireValue(args, ++i, arg);
+    } else if (arg === '--out' || arg === '-o') {
+      outPath = requireValue(args, ++i, arg);
+    } else {
+      process.stderr.write(`Unknown option for export-schema: ${arg}\n`);
+      return 2;
+    }
+  }
+
+  if (!format || !isSchemaFormat(format)) {
+    process.stderr.write(
+      `Invalid or missing --format. Expected one of: ${SCHEMA_FORMATS.join(', ')}.\n`,
+    );
+    return 2;
+  }
+
+  try {
+    const exporter = new TypedConfigSchemaExporter();
+    if (outPath) {
+      const files = await exporter.writeToDisk(format, outPath);
+      process.stdout.write(`Exported ${format} schema to ${files.join(', ')}\n`);
+    } else if (format === 'cue') {
+      process.stdout.write(exporter.exportCue());
+    } else {
+      process.stdout.write(`${JSON.stringify(exporter.exportDhall(), null, 2)}\n`);
+    }
+    return 0;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
 }

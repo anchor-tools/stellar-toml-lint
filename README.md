@@ -1281,6 +1281,31 @@ stellar-toml-lint calculate-uptime --log-file health.csv --format markdown \
   Availability is time-weighted and truncated, never rounded up, so 99.989% is never reported as
   99.99%.
 
+## Compliance disclosure audits
+
+Four opt-in commands audit anchor disclosures and liability evidence without changing ordinary
+SEP-1 lint results:
+
+```bash
+stellar-toml-lint audit-data-residency --domain anchor.example
+stellar-toml-lint verify-redemption-sla --file schedule.json --at 2026-06-01T12:00:00Z
+stellar-toml-lint audit-sanctions-cadence --file screening-policy.json
+stellar-toml-lint pol build --liabilities liabilities.json --signing-key auditor-private.pem
+stellar-toml-lint pol verify --receipt customer.json --public-key trusted-auditor.pem --reserves totals.json
+```
+
+All commands produce JSON and return 0 for a passing audit, 1 for findings or incomplete evidence,
+and 2 for usage or I/O errors. The residency audit resolves every KYC endpoint IP and uses IP country
+evidence; provide `--geoip ip-country-map.json` to use your own database instead of the default
+`https://ipwho.is/<ip>` lookup. Endpoint geolocation does not establish where customer records are
+stored. Merkle receipts require a separately trusted auditor key and independent bank/Horizon totals.
+
+See [compliance audit schemas and examples](docs/compliance-audits.md) for disclosure fields,
+calendar/DST semantics, offline use, cryptographic encodings, and evidence limitations. The classes
+`DataResidencyAuditor`, `MerkleSumLiabilityEngine`, `RedemptionSlaCalendarValidator`, and
+`SanctionsRefreshCadenceChecker` are also exported by the Node API. No new runtime dependencies are
+required.
+
 ## Programmatic API
 
 ```ts
