@@ -354,6 +354,12 @@ export function auditPreAuthTxSigners(input: PreAuthAuditInput): PreAuthAuditRep
   };
 }
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return value.slice(0, end);
+}
+
 /** Reads the account JSON from Horizon (read-only). */
 export async function fetchAccountForPreAuthAudit(
   accountId: string,
@@ -363,7 +369,7 @@ export async function fetchAccountForPreAuthAudit(
   if (!StrKey.isValidEd25519PublicKey(accountId)) {
     throw new TypeError(`"${accountId}" is not a valid G... account id`);
   }
-  const url = `${horizonUrl.replace(/\/+$/, '')}/accounts/${accountId}`;
+  const url = `${stripTrailingSlashes(horizonUrl)}/accounts/${accountId}`;
   const response = await fetchImpl(url, {
     headers: { Accept: 'application/json' },
     signal: AbortSignal.timeout(10_000),

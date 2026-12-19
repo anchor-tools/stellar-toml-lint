@@ -80,6 +80,7 @@
   },
   "dependencies": {
     "@stellar/stellar-base": "^15.0.0",
+    "fast-xml-parser": "^5.12.1",
     "openpgp": "^6.3.3",
     "smol-toml": "^1.7.1"
   },
@@ -99,7 +100,6 @@
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
     "fake-indexeddb": "^6.2.9",
-    "fast-xml-parser": "^5.12.1",
     "prettier": "^3.10.2",
     "semantic-release": "^26.0.2",
     "typescript": "~6.0.3",
