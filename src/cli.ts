@@ -151,6 +151,31 @@ import {
   renderScorecard,
 } from './protocols/consumerProtectionVerifier.js';
 import { auditSep30Recovery } from './protocols/sep30Verifier.js';
+import {
+  Sep5DerivationVerifier,
+  parseSep5Path,
+  renderSep5Report,
+} from './protocols/sep5Verifier.js';
+import {
+  Sep40OracleValidator,
+  decodeSep40ContractSpec,
+  renderSep40Report,
+  validateSep40Feed,
+  type Sep40FeedSnapshot,
+  type Sep40ValidationReport,
+} from './protocols/sep40OracleValidator.js';
+import {
+  HtlcSafetyVerifier,
+  renderHtlcReport,
+  type HtlcAccountSnapshot,
+} from './classic/htlcSafetyVerifier.js';
+import {
+  PreAuthTxAuditor,
+  fetchAccountForPreAuthAudit,
+  parsePreAuthAccountSnapshot,
+  renderPreAuthReport,
+  type PreSignedEnvelopeInput,
+} from './classic/preAuthTxAuditor.js';
 import { verifyPromotions } from './protocols/promotionalPricingVerifier.js';
 import { verifySep38Volatility } from './protocols/sep38CircuitBreaker.js';
 import { auditSep38QuoteDiscrepancies } from './protocols/sep38Discrepancy.js';
@@ -598,6 +623,29 @@ USAGE
                                          backward bumps, int64 exhaustion, and which
                                          pre-signed envelopes it invalidates, keeps, or
                                          hits exactly on the boundary
+  stellar-toml-lint verify-htlc --claim-xdr <xdr> --refund-xdr <xdr>
+                              [--network <name|passphrase>] [--preimage-hex <hex>]
+                              [--account-snapshot <file>] [--refund-signer <G...>]
+                              [--now <unix>] [--format text|json]
+                                         Verify an HTLC hash-locked signer (X...),
+                                         preimage length and matching, atomic-swap
+                                         timeout margins, and escrow account lock
+  stellar-toml-lint audit-preauth --account <G...> [--tx-dir <dir>]
+                              [--snapshot <file>] [--horizon <url>]
+                              [--network <name|passphrase>] [--now <unix>]
+                              [--format text|json]
+                                         Audit PreAuthTx (T...) signers for expired,
+                                         sequence-invalidated or orphaned state, locked
+                                         reserve, and SetOptions cleanup
+  stellar-toml-lint verify-sep5 --path "m/44'/148'/0'" [--self-test]
+                              [--mnemonic-file <file>] [--format text|json]
+                                         Verify SEP-5 BIP-39 / SLIP-0010 derivation paths
+                                         and the official SEP-5 test vectors without
+                                         printing private seeds or secret keys
+  stellar-toml-lint verify-sep40 --contract-id <C...> --rpc-url <url>
+                              [--history <n>] [--now <unix>] [--format text|json]
+                                         Validate a SEP-40 Soroban price-oracle contract
+                                         spec, simulated price feed, freshness and TWAP
   stellar-toml-lint audit-signature-replay --file <path.wasm> [--format text|json]
                                          Detect signature verification that lacks
                                          nonce, domain separation or expiration
@@ -4285,6 +4333,411 @@ async function ciScorecardCommand(args: string[]): Promise<number> {
   return 0;
 }
 
+const NAMED_NETWORKS: Record<string, string> = {
+  public: 'Public Global Stellar Network ; September 2015',
+  mainnet: 'Public Global Stellar Network ; September 2015',
+  testnet: 'Test SDF Network ; September 2015',
+  futurenet: 'Test SDF Future Network ; October 2022',
+};
+
+function resolveNetworkArg(value: string | undefined): string {
+  return value === undefined ? NAMED_NETWORKS.public! : (NAMED_NETWORKS[value] ?? value);
+}
+
+/** `stellar-toml-lint verify-sep5 --path "m/44'/148'/0'" [--self-test]` */
+async function verifySep5Command(args: string[]): Promise<number> {
+  let path: string | undefined;
+  let selfTest = false;
+  let json = false;
+  let mnemonic: string | undefined;
+  let mnemonicFile: string | undefined;
+  let passphrase = '';
+  let testVectorOnly = false;
+  try {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--path') path = requireValue(args, ++i, arg);
+      else if (arg === '--self-test') selfTest = true;
+      else if (arg === '--json') json = true;
+      else if (arg === '--mnemonic') mnemonic = requireValue(args, ++i, arg);
+      else if (arg === '--mnemonic-file') mnemonicFile = requireValue(args, ++i, arg);
+      else if (arg === '--passphrase') passphrase = requireValue(args, ++i, arg);
+      else if (arg === '--test-vector-only') testVectorOnly = true;
+      else if (arg === '--format') {
+        const format = requireValue(args, ++i, arg);
+        if (format !== 'text' && format !== 'json') {
+          process.stderr.write(`Unknown format ${format} for verify-sep5\n`);
+          return 2;
+        }
+        json = format === 'json';
+      } else {
+        process.stderr.write(`Unknown option ${arg} for verify-sep5\n`);
+        return 2;
+      }
+    }
+    const verifier = new Sep5DerivationVerifier();
+    if (selfTest) {
+      const report = verifier.selfTest();
+      process.stdout.write(
+        json ? `${JSON.stringify(report, null, 2)}\n` : renderSep5Report(report),
+      );
+      return report.passed ? 0 : 1;
+    }
+    if (path === undefined) {
+      process.stderr.write(
+        "Usage: stellar-toml-lint verify-sep5 --path \"m/44'/148'/0'\" [--self-test] [--mnemonic-file <file>] [--format text|json]\n",
+      );
+      return 2;
+    }
+    // validates the path syntactically before any mnemonic handling
+    parseSep5Path(path);
+    if (mnemonic !== undefined && !testVectorOnly) {
+      process.stderr.write(
+        'Refusing to read a mnemonic from the command line: shell history keeps arguments. Use --mnemonic-file or pipe it on stdin, or pass --test-vector-only for a public test vector.\n',
+      );
+      return 2;
+    }
+    if (mnemonic === undefined && mnemonicFile !== undefined) {
+      mnemonic = await readFile(resolve(mnemonicFile), 'utf8');
+    }
+    if (mnemonic === undefined) {
+      if (process.stdin.isTTY) {
+        process.stderr.write(
+          'No mnemonic supplied. Use --mnemonic-file <file>, pipe the mnemonic on stdin, or use --test-vector-only with --mnemonic.\n',
+        );
+        return 2;
+      }
+      const chunks: Buffer[] = [];
+      for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
+      mnemonic = Buffer.concat(chunks).toString('utf8');
+    }
+    if (mnemonic.trim() === '') {
+      process.stderr.write('The supplied mnemonic is empty.\n');
+      return 2;
+    }
+    const result = verifier.derive(mnemonic, path, passphrase);
+    // Only the public key is printed; the seed and secret key never leave memory.
+    process.stdout.write(
+      json ? `${JSON.stringify(result, null, 2)}\n` : `${result.path} -> ${result.publicKey}\n`,
+    );
+    return 0;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/** `stellar-toml-lint verify-htlc --claim-xdr <xdr> --refund-xdr <xdr>` */
+async function verifyHtlcCommand(args: string[]): Promise<number> {
+  let claimXdr: string | undefined;
+  let refundXdr: string | undefined;
+  let responderRefundXdr: string | undefined;
+  let network: string | undefined;
+  let preimageHex: string | undefined;
+  let preimageFile: string | undefined;
+  let accountSnapshotFile: string | undefined;
+  let hashSignerKey: string | undefined;
+  let now: string | undefined;
+  let minMargin: string | undefined;
+  let json = false;
+  const refundSigners: string[] = [];
+  try {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--claim-xdr') claimXdr = requireValue(args, ++i, arg);
+      else if (arg === '--claim-file')
+        claimXdr = await readFile(resolve(requireValue(args, ++i, arg)), 'utf8');
+      else if (arg === '--refund-xdr') refundXdr = requireValue(args, ++i, arg);
+      else if (arg === '--refund-file')
+        refundXdr = await readFile(resolve(requireValue(args, ++i, arg)), 'utf8');
+      else if (arg === '--responder-refund-xdr') responderRefundXdr = requireValue(args, ++i, arg);
+      else if (arg === '--responder-refund-file')
+        responderRefundXdr = await readFile(resolve(requireValue(args, ++i, arg)), 'utf8');
+      else if (arg === '--network') network = requireValue(args, ++i, arg);
+      else if (arg === '--preimage-hex') preimageHex = requireValue(args, ++i, arg);
+      else if (arg === '--preimage-file') preimageFile = requireValue(args, ++i, arg);
+      else if (arg === '--account-snapshot') accountSnapshotFile = requireValue(args, ++i, arg);
+      else if (arg === '--hash-signer') hashSignerKey = requireValue(args, ++i, arg);
+      else if (arg === '--refund-signer') refundSigners.push(requireValue(args, ++i, arg));
+      else if (arg === '--now') now = requireValue(args, ++i, arg);
+      else if (arg === '--min-margin') minMargin = requireValue(args, ++i, arg);
+      else if (arg === '--json') json = true;
+      else if (arg === '--format') {
+        const format = requireValue(args, ++i, arg);
+        if (format !== 'text' && format !== 'json') {
+          process.stderr.write(`Unknown format ${format} for verify-htlc\n`);
+          return 2;
+        }
+        json = format === 'json';
+      } else {
+        process.stderr.write(`Unknown option ${arg} for verify-htlc\n`);
+        return 2;
+      }
+    }
+    if (claimXdr === undefined || refundXdr === undefined) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint verify-htlc --claim-xdr <xdr> --refund-xdr <xdr> [--network <name|passphrase>] [--preimage-hex <hex>] [--account-snapshot <file>] [--format text|json]\n',
+      );
+      return 2;
+    }
+    let preimage: Buffer | undefined;
+    if (preimageHex !== undefined) {
+      if (!/^[0-9a-fA-F]*$/.test(preimageHex) || preimageHex.length % 2 !== 0) {
+        process.stderr.write('--preimage-hex must be an even-length hex string\n');
+        return 2;
+      }
+      preimage = Buffer.from(preimageHex, 'hex');
+    } else if (preimageFile !== undefined) {
+      preimage = await readFile(resolve(preimageFile));
+    }
+    let account: HtlcAccountSnapshot | undefined;
+    if (accountSnapshotFile !== undefined) {
+      const raw = JSON.parse(await readFile(resolve(accountSnapshotFile), 'utf8')) as unknown;
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        throw new Error(`${accountSnapshotFile}: expected an account snapshot object`);
+      }
+      account = raw as HtlcAccountSnapshot;
+    }
+    const parsedNow = now !== undefined && /^\d+$/.test(now) ? Number(now) : undefined;
+    const parsedMargin =
+      minMargin !== undefined && /^\d+$/.test(minMargin) ? Number(minMargin) : undefined;
+    const report = new HtlcSafetyVerifier().verify({
+      claimXdr: claimXdr.trim(),
+      refundXdr: refundXdr.trim(),
+      ...(responderRefundXdr !== undefined
+        ? { responderRefundXdr: responderRefundXdr.trim() }
+        : {}),
+      ...(preimage !== undefined ? { preimage } : {}),
+      ...(hashSignerKey !== undefined ? { hashSignerKey } : {}),
+      ...(account !== undefined ? { account } : {}),
+      ...(refundSigners.length > 0 ? { refundSignerKeys: refundSigners } : {}),
+      ...(parsedNow !== undefined ? { now: parsedNow } : {}),
+      ...(parsedMargin !== undefined ? { minSafetyMarginSeconds: parsedMargin } : {}),
+      networkPassphrase: resolveNetworkArg(network),
+    });
+    process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : renderHtlcReport(report));
+    return report.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/** Reads one transaction XDR file: a JSON array, or one base64 envelope per line. */
+function parseEnvelopeText(text: string, label: string): PreSignedEnvelopeInput[] {
+  const trimmed = text.trim();
+  if (trimmed === '') return [];
+  if (trimmed.startsWith('[')) {
+    const raw = JSON.parse(trimmed) as unknown[];
+    return raw.map((item, index) => {
+      if (typeof item === 'string') return { id: `${label}#${index + 1}`, xdr: item };
+      if (
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as { xdr?: unknown }).xdr === 'string'
+      ) {
+        const { xdr, id } = item as { xdr: string; id?: unknown };
+        return { id: typeof id === 'string' ? id : `${label}#${index + 1}`, xdr };
+      }
+      throw new Error(`${label}: item ${index + 1} is not a base64 string or an object with "xdr"`);
+    });
+  }
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('#'));
+  return lines.map((xdr, index) => ({
+    id: lines.length === 1 ? label : `${label}#${index + 1}`,
+    xdr,
+  }));
+}
+
+/** `stellar-toml-lint audit-preauth --account <G...> [--tx-dir <dir>]` */
+async function auditPreAuthCommand(args: string[]): Promise<number> {
+  let account: string | undefined;
+  let snapshotPath: string | undefined;
+  let horizon: string | undefined;
+  let txDir: string | undefined;
+  let network: string | undefined;
+  let now: string | undefined;
+  let baseReserve: string | undefined;
+  let json = false;
+  const txFiles: string[] = [];
+  try {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--account') account = requireValue(args, ++i, arg);
+      else if (arg === '--snapshot') snapshotPath = requireValue(args, ++i, arg);
+      else if (arg === '--horizon') horizon = requireValue(args, ++i, arg);
+      else if (arg === '--tx-dir') txDir = requireValue(args, ++i, arg);
+      else if (arg === '--tx-file') txFiles.push(requireValue(args, ++i, arg));
+      else if (arg === '--network') network = requireValue(args, ++i, arg);
+      else if (arg === '--now') now = requireValue(args, ++i, arg);
+      else if (arg === '--base-reserve') baseReserve = requireValue(args, ++i, arg);
+      else if (arg === '--json') json = true;
+      else if (arg === '--format') {
+        const format = requireValue(args, ++i, arg);
+        if (format !== 'text' && format !== 'json') {
+          process.stderr.write(`Unknown format ${format} for audit-preauth\n`);
+          return 2;
+        }
+        json = format === 'json';
+      } else {
+        process.stderr.write(`Unknown option ${arg} for audit-preauth\n`);
+        return 2;
+      }
+    }
+    if (account === undefined) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint audit-preauth --account <G...> [--tx-dir <dir>] [--snapshot <file>] [--horizon <url>] [--network <name|passphrase>] [--now <unix>] [--format text|json]\n',
+      );
+      return 2;
+    }
+    const passphrase = resolveNetworkArg(network);
+    let snapshot: ReturnType<typeof parsePreAuthAccountSnapshot>;
+    if (snapshotPath !== undefined) {
+      snapshot = parsePreAuthAccountSnapshot(
+        JSON.parse(await readFile(resolve(snapshotPath), 'utf8')) as unknown,
+        snapshotPath,
+      );
+      if (snapshot.account_id !== account) {
+        process.stderr.write(
+          `--account ${account} does not match the snapshot account_id ${snapshot.account_id}\n`,
+        );
+        return 2;
+      }
+    } else {
+      snapshot = await fetchAccountForPreAuthAudit(
+        account,
+        horizon ?? 'https://horizon.stellar.org',
+      );
+    }
+
+    const envelopes: PreSignedEnvelopeInput[] = [];
+    if (txDir !== undefined) {
+      const entries = await readdir(resolve(txDir), { withFileTypes: true });
+      const files = entries
+        .filter((entry) => entry.isFile() && !entry.name.startsWith('.'))
+        .map((entry) => entry.name)
+        .sort();
+      for (const name of files) {
+        const text = await readFile(resolve(txDir, name), 'utf8');
+        envelopes.push(...parseEnvelopeText(text, name));
+      }
+    }
+    for (const file of txFiles) {
+      const text = await readFile(resolve(file), 'utf8');
+      envelopes.push(...parseEnvelopeText(text, file));
+    }
+    const parsedNow = now !== undefined && /^\d+$/.test(now) ? Number(now) : undefined;
+    const parsedReserve =
+      baseReserve !== undefined && /^\d+(?:\.\d+)?$/.test(baseReserve)
+        ? Number(baseReserve)
+        : undefined;
+    const report = new PreAuthTxAuditor({
+      networkPassphrase: passphrase,
+      ...(parsedReserve !== undefined ? { baseReserveXlm: parsedReserve } : {}),
+    }).audit({
+      account: snapshot,
+      envelopes,
+      networkPassphrase: passphrase,
+      ...(parsedNow !== undefined ? { now: parsedNow } : {}),
+    });
+    process.stdout.write(
+      json ? `${JSON.stringify(report, null, 2)}\n` : renderPreAuthReport(report),
+    );
+    return report.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/** `stellar-toml-lint verify-sep40 --contract-id <C...> --rpc-url <url>` */
+async function verifySep40Command(args: string[]): Promise<number> {
+  let contractId: string | undefined;
+  let rpcUrl: string | undefined;
+  let fixture: string | undefined;
+  let now: string | undefined;
+  let history: string | undefined;
+  let json = false;
+  try {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--contract-id') contractId = requireValue(args, ++i, arg);
+      else if (arg === '--rpc-url') rpcUrl = requireValue(args, ++i, arg);
+      else if (arg === '--fixture') fixture = requireValue(args, ++i, arg);
+      else if (arg === '--now') now = requireValue(args, ++i, arg);
+      else if (arg === '--history') history = requireValue(args, ++i, arg);
+      else if (arg === '--json') json = true;
+      else if (arg === '--format') {
+        const format = requireValue(args, ++i, arg);
+        if (format !== 'text' && format !== 'json') {
+          process.stderr.write(`Unknown format ${format} for verify-sep40\n`);
+          return 2;
+        }
+        json = format === 'json';
+      } else {
+        process.stderr.write(`Unknown option ${arg} for verify-sep40\n`);
+        return 2;
+      }
+    }
+    if (contractId === undefined || !/^C[A-Z2-7]{55}$/.test(contractId)) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint verify-sep40 --contract-id <C...> --rpc-url <url> [--history <n>] [--now <unix>] [--format text|json]\n',
+      );
+      return 2;
+    }
+    if (rpcUrl === undefined && fixture === undefined) {
+      process.stderr.write('verify-sep40 needs --rpc-url <url> or --fixture <file>\n');
+      return 2;
+    }
+    const parsedNow = now !== undefined && /^\d+$/.test(now) ? Number(now) : undefined;
+    const parsedHistory =
+      history !== undefined && /^\d+$/.test(history) ? Number(history) : undefined;
+    let report: Sep40ValidationReport;
+    if (fixture !== undefined) {
+      const raw = JSON.parse(await readFile(resolve(fixture), 'utf8')) as {
+        wasmBase64?: string;
+        feed?: Sep40FeedSnapshot;
+      };
+      const diagnostics: Sep40ValidationReport['diagnostics'] = [];
+      let spec: Sep40ValidationReport['spec'];
+      if (typeof raw.wasmBase64 === 'string') {
+        const wasm = Buffer.from(raw.wasmBase64, 'base64');
+        spec = decodeSep40ContractSpec(wasm);
+        diagnostics.push(...new Sep40OracleValidator().checkSpec(wasm));
+      }
+      if (raw.feed === undefined) {
+        throw new Error(`${fixture}: fixture has no feed`);
+      }
+      const feed = fixtureFeedWithNow(raw.feed, parsedNow);
+      const feedReport = validateSep40Feed(feed);
+      diagnostics.push(...feedReport.diagnostics);
+      report = {
+        ...(spec !== undefined ? { spec } : {}),
+        diagnostics,
+        twaps: feedReport.twaps,
+        ok: !diagnostics.some((d) => d.severity === 'error'),
+      };
+    } else {
+      report = await new Sep40OracleValidator().verifyOnChain(contractId, rpcUrl!, {
+        ...(parsedNow !== undefined ? { now: parsedNow } : {}),
+        ...(parsedHistory !== undefined ? { historyRecords: parsedHistory } : {}),
+      });
+    }
+    process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : renderSep40Report(report));
+    return report.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+function fixtureFeedWithNow(feed: Sep40FeedSnapshot, now: number | undefined): Sep40FeedSnapshot {
+  return now === undefined ? feed : { ...feed, now };
+}
+
 async function main(argv: string[]): Promise<number> {
   if (argv[0] === '--mcp') {
     const { StellarTomlMcpServer } = await import('./mcp/server.js');
@@ -4376,6 +4829,10 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'auth-tree') return authTreeCommand(argv.slice(1));
   if (argv[0] === 'simulate-merge') return simulateMergeCommand(argv.slice(1));
   if (argv[0] === 'audit-bump-seq') return auditBumpSeqCommand(argv.slice(1));
+  if (argv[0] === 'verify-htlc') return verifyHtlcCommand(argv.slice(1));
+  if (argv[0] === 'audit-preauth') return auditPreAuthCommand(argv.slice(1));
+  if (argv[0] === 'verify-sep5') return verifySep5Command(argv.slice(1));
+  if (argv[0] === 'verify-sep40') return verifySep40Command(argv.slice(1));
   if (argv[0] === 'audit-signature-replay' || argv[0] === '--audit-signature-replay') {
     return auditSignatureReplayCommand(argv.slice(1));
   }
