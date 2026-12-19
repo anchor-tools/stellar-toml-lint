@@ -26,6 +26,16 @@ import {
   formatSummary,
   formatText,
 } from './reporters.js';
+import {
+  escapeSdParam,
+  formatRfc5424Message,
+  formatJournaldJson,
+  formatDiagnosticsForSyslog,
+  formatDiagnosticsForJournald,
+  renderNilValue,
+  sendSyslogTcp,
+  sendSyslogUdp,
+} from './telemetry/syslogSink.js';
 import { expandGlob, hasMagic } from './glob.js';
 import { checkDisplayDecimals } from './rules/display-decimals-audit.js';
 import { checkHorizon } from './rules/horizon-check.js';
@@ -61,7 +71,8 @@ const VERSION = '0.1.0';
 const DEFAULT_PATH = 'stellar.toml';
 
 type Format =
-  'text' | 'json' | 'ndjson' | 'sarif' | 'github' | 'junit' | 'html' | 'checkstyle' | 'markdown';
+  'text' | 'json' | 'ndjson' | 'sarif' | 'github' | 'junit' | 'html' | 'checkstyle' | 'markdown' |
+  'syslog' | 'journald';
 
 interface Cli {
   noSuggestions?: boolean;
@@ -619,6 +630,10 @@ function render(result: LintResult, name: string, cli: Cli, color: boolean): str
         showSuggestions: !cli.noSuggestions,
         errorsOnly: cli.quiet,
       });
+    case 'syslog':
+      return formatDiagnosticsForSyslog(result, name).join('\n');
+    case 'journald':
+      return formatDiagnosticsForJournald(result, name).join('\n');
   }
 }
 
@@ -706,7 +721,7 @@ function parseArgs(argv: string[]): Cli | 'handled' {
         const value = requireValue(argv, ++i, arg);
         if (!isFormat(value)) {
           throw new Error(
-            `Unknown format "${value}". Expected text, json, ndjson, sarif, github, junit, html, checkstyle, or markdown.`,
+            `Unknown format "${value}". Expected text, json, ndjson, sarif, github, junit, html, checkstyle, markdown, syslog, or journald.`,
           );
         }
         cli.format = value;
@@ -896,7 +911,9 @@ function isFormat(value: string): value is Format {
     value === 'junit' ||
     value === 'html' ||
     value === 'checkstyle' ||
-    value === 'markdown'
+    value === 'markdown' ||
+    value === 'syslog' ||
+    value === 'journald'
   );
 }
 
