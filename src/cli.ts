@@ -7913,6 +7913,8 @@ async function runAuditZeroRttSubcommand(argv: string[]): Promise<number> {
     format === 'json' ? `${JSON.stringify(report, null, 2)}\n` : renderZeroRttReport(report),
   );
   return report.diagnostics.some((d) => d.severity === 'error') ? 1 : 0;
+}
+
 async function initCommand(args: string[]): Promise<number> {
   let profile: string | undefined;
   let nonInteractive = false;
