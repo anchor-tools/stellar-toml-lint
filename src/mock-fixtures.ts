@@ -37,7 +37,7 @@ export interface FixtureFile {
 }
 
 /** A fixture file located on disk, plus how it was found. */
-interface ResolvedFixture {
+export interface ResolvedFixture {
   /** Path relative to the fixtures directory, echoed in the response headers. */
   relative: string;
   fixture: FixtureFile;
@@ -136,14 +136,23 @@ function readFixture(file: string, relative: string): ResolvedFixture {
   try {
     raw = readFileSync(file, 'utf8');
   } catch (error) {
-    throw new Error(`Mock fixture ${file} could not be read: ${messageOf(error)}`);
+    throw new Error(`Mock fixture ${file} could not be read: ${messageOf(error)}`, {
+      cause: error,
+    });
   }
 
+  return parseFixture(raw, relative, file);
+}
+
+/** Parses a fixture's text. `label` names it in the error for malformed JSON. */
+export function parseFixture(raw: string, relative: string, label = relative): ResolvedFixture {
   let value: unknown;
   try {
     value = JSON.parse(raw);
   } catch (error) {
-    throw new Error(`Mock fixture ${file} is not valid JSON: ${messageOf(error)}`);
+    throw new Error(`Mock fixture ${label} is not valid JSON: ${messageOf(error)}`, {
+      cause: error,
+    });
   }
 
   if (isRecord(value) && 'body' in value) {
@@ -199,7 +208,7 @@ function serializeBody(body: unknown): string {
 }
 
 /** Builds the `Response` a fixture describes. */
-function fixtureResponse(found: ResolvedFixture, method: string | undefined): Response {
+export function fixtureResponse(found: ResolvedFixture, method: string | undefined): Response {
   const isOptions = method?.toUpperCase() === 'OPTIONS';
   const status = isOptions ? 204 : (found.fixture.status ?? 200);
   // `Response` forbids a body on these statuses, and a fixture may use them.

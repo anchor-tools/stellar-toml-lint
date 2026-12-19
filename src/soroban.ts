@@ -10,12 +10,26 @@
  * explicit flag (`--check-contracts`), never fails the run on an RPC outage,
  * and registers rule objects so `--list-rules` and `--off` know its ids.
  */
-import { Address, cereal, xdr } from '@stellar/stellar-base';
+import { cereal, xdr } from '@stellar/stellar-base';
 import type { Diagnostic, Rule, RuleOverrides, Severity } from './types.js';
 import { isString } from './predicates.js';
 import { rpcUrlFor } from './rules/display-decimals-audit.js';
 import { contractIdsOf } from './rules/currencies.js';
 import { webAuthContractIdOf } from './rules/general.js';
+import { auditUpgradeSecurity, upgradeAuditorRules } from './soroban/upgrade-auditor.js';
+import { auditSupplyInvariant, supplyInvariantRules } from './soroban/supply-invariant.js';
+import { auditWasmBudget, budgetEstimatorRules } from './soroban/budget-estimator.js';
+import type { BudgetOptions } from './soroban/budget-estimator.js';
+import { eventVerifierRules } from './soroban/eventVerifier.js';
+import { contractCodeKey, contractDataInstanceKey, wasmHashOf } from './soroban/ledgerKeys.js';
+import { auditTomlStorageTtl, SorobanTtlAuditor, ttlAuditorRules } from './soroban/ttlAuditor.js';
+import { reentrancyValidatorRules } from './soroban/reentrancyValidator.js';
+import {
+  auditConstructorInvariants,
+  auditTomlConstructorInvariants,
+  ConstructorInvariantVerifier,
+  constructorVerifierRules,
+} from './soroban/constructorVerifier.js';
 
 /** Roughly a day of ledgers at ~5 seconds per ledger. */
 const EXPIRING_WINDOW_LEDGERS = 17_280;
@@ -60,52 +74,13 @@ function severityFor(
   return override === 'error' || override === 'warning' ? override : fallback;
 }
 
-/**
- * The ledger key of a contract's instance entry. A contract instance is a
- * single key in the `ContractData` table with the special
- * `ledgerKeyContractInstance` scval as its key.
- */
-function contractDataInstanceKey(contractId: string): string {
-  const key = xdr.LedgerKey.contractData(
-    new xdr.LedgerKeyContractData({
-      contract: new Address(contractId).toScAddress(),
-      key: xdr.ScVal.scvLedgerKeyContractInstance(),
-      durability: xdr.ContractDataDurability.persistent(),
-    }),
-  );
-  return key.toXDR('base64');
-}
-
-/** The ledger key of the WASM blob a contract instance points at. */
-function contractCodeKey(wasmHash: Buffer): string {
-  const key = xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash: wasmHash }));
-  return key.toXDR('base64');
-}
-
-/**
- * The WASM hash referenced by a contract's instance entry, or `undefined`
- * when the entry does not describe a contract executable as WASM.
- */
-function wasmHashOf(entryXdr: unknown): Buffer | undefined {
-  if (!isString(entryXdr)) return undefined;
-  try {
-    const data = xdr.LedgerEntryData.fromXDR(entryXdr, 'base64');
-    const contractData = data.contractData();
-    const val = contractData.val();
-    if (val.switch().name !== 'scvContractInstance') return undefined;
-    const executable = val.instance().executable();
-    if (executable.switch().name !== 'contractExecutableWasm') return undefined;
-    return Buffer.from(executable.wasmHash());
-  } catch {
-    return undefined;
-  }
-}
+export { contractDataInstanceKey, contractCodeKey, wasmHashOf };
 
 /**
  * The WASM bytes carried by a contract-code entry, or `undefined` when the
  * entry is not the contract code at all.
  */
-function wasmBytesOf(entryXdr: unknown): Buffer | undefined {
+export function wasmBytesOf(entryXdr: unknown): Buffer | undefined {
   if (!isString(entryXdr)) return undefined;
   try {
     const data = xdr.LedgerEntryData.fromXDR(entryXdr, 'base64');
@@ -215,7 +190,7 @@ interface LedgerEntryResult {
  * result is a valid answer that simply has no entry, and surfaces as
  * `liveUntil === undefined`.
  */
-async function queryLedgerEntry(
+export async function queryLedgerEntry(
   rpcUrl: string,
   key: string,
   fetchImpl: typeof fetch,
@@ -336,6 +311,44 @@ export async function checkContractTtl(
 }
 
 /**
+ * The WASM bytes deployed behind `contractId`: the instance names its code
+ * hash, and the code entry holds the module. `undefined` when the RPC cannot
+ * answer, either entry is missing, or the contract is a Stellar Asset
+ * Contract (which has no WASM).
+ */
+export async function fetchContractWasm(
+  contractId: string,
+  rpcUrl: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Buffer | undefined> {
+  const instance = await queryLedgerEntry(rpcUrl, contractDataInstanceKey(contractId), fetchImpl);
+  if (instance === undefined || instance.liveUntil === undefined) return undefined;
+
+  const wasmHash = wasmHashOf(instance.entryXdr);
+  if (wasmHash === undefined) return undefined;
+
+  const code = await queryLedgerEntry(rpcUrl, contractCodeKey(wasmHash), fetchImpl);
+  if (code === undefined) return undefined;
+
+  return wasmBytesOf(code.entryXdr);
+}
+
+/**
+ * Projects the static resource budget of the WASM behind `contractId` — see
+ * `soroban/budget-estimator.ts`. Silent when the module cannot be fetched or
+ * parsed.
+ */
+export async function auditContractBudget(
+  contractId: string,
+  rpcUrl: string,
+  fetchImpl: typeof fetch = fetch,
+  options: BudgetOptions = {},
+): Promise<Diagnostic[]> {
+  const wasm = await fetchContractWasm(contractId, rpcUrl, fetchImpl);
+  return wasm === undefined ? [] : auditWasmBudget(contractId, wasm, options);
+}
+
+/**
  * Verifies that the contract at `WEB_AUTH_CONTRACT_ID` exports the SEP-45
  * `web_auth_verify` function.
  *
@@ -429,7 +442,7 @@ export async function checkContracts(
 }
 
 /** Registered so `--list-rules` and `--off`/`--warn`/`--error` know these ids. */
-export const sorobanRules: Rule[] = [
+export const sorobanTtlRules: Rule[] = [
   {
     id: TTL_EXPIRING_RULE,
     category: 'network',
@@ -460,5 +473,59 @@ export const sorobanRules: Rule[] = [
   },
 ];
 
-/** Rule ids emitted by {@link checkContractTtl}. */
+export const sorobanRules: Rule[] = [
+  ...sorobanTtlRules,
+  ...upgradeAuditorRules,
+  ...supplyInvariantRules,
+  ...budgetEstimatorRules,
+  ...eventVerifierRules,
+  ...ttlAuditorRules,
+  ...reentrancyValidatorRules,
+  ...constructorVerifierRules,
+];
+
 export const sorobanRuleIds: readonly string[] = sorobanRules.map((rule) => rule.id);
+
+export { auditUpgradeSecurity, upgradeAuditorRules };
+export { auditSupplyInvariant, supplyInvariantRules };
+export { budgetEstimatorRules };
+export { eventVerifierRules };
+export { auditTomlEvents, EventSchemaVerifier } from './soroban/eventVerifier.js';
+export { ttlAuditorRules, SorobanTtlAuditor, auditTomlStorageTtl };
+export { auditContractStorageTtl, estimateExtendTtlResources } from './soroban/ttlAuditor.js';
+export type {
+  ExtendTtlCostEstimate,
+  StorageEntryKind,
+  StorageKeyTarget,
+  StorageTtlEntry,
+  TtlAuditReport,
+  TtlAuditorOptions,
+} from './soroban/ttlAuditor.js';
+export {
+  reentrancyValidatorRules,
+  CrossContractReentrancyValidator,
+  auditWasmReentrancy,
+} from './soroban/reentrancyValidator.js';
+export type {
+  CallGraphEdge,
+  FunctionAnalysis,
+  ReentrancyAnalysis,
+  ReentrancyOptions,
+} from './soroban/reentrancyValidator.js';
+export {
+  auditConstructorInvariants,
+  auditTomlConstructorInvariants,
+  ConstructorInvariantVerifier,
+  constructorVerifierRules,
+};
+export type {
+  ConstructorArgumentExpectation,
+  ConstructorArgumentType,
+  ConstructorVerifierOptions,
+  ContractFunctionParameter,
+  ContractFunctionSignature,
+  InitializationMarker,
+  InitializationSignature,
+  InitializationState,
+  InitializationStrategy,
+} from './soroban/constructorVerifier.js';
