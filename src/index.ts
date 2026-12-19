@@ -50,6 +50,61 @@ export type {
 export { parseIsoDuration } from './compliance/common.js';
 export type { ComplianceFinding, IsoDuration } from './compliance/common.js';
 export {
+  ISO3166_ALPHA2_TO_ALPHA3,
+  ISO3166_ALPHA3_TO_ALPHA2,
+  DEPRECATED_COUNTRY_CODES,
+  FATF_BLACK_LIST,
+  FATF_GREY_LIST,
+  isValidAlpha2,
+  isValidAlpha3,
+  alpha2ToAlpha3,
+  alpha3ToAlpha2,
+  normalizeCountryCode,
+} from './compliance/iso3166Data.js';
+export type { CountryCodeFormat, NormalizedCountryCode } from './compliance/iso3166Data.js';
+export { JurisdictionPolicyValidator } from './compliance/jurisdictionValidator.js';
+export type {
+  JurisdictionValidatorOptions,
+  NormalizedJurisdictionLists,
+  JurisdictionValidationReport,
+} from './compliance/jurisdictionValidator.js';
+export {
+  FeeBoundaryAnalyzer,
+  STROOP_DECIMALS,
+  STROOPS_PER_UNIT,
+  parseExactDecimal,
+  exactToStroops,
+  formatStroops,
+} from './compliance/feeBoundaryAnalyzer.js';
+export type {
+  ExactDecimal,
+  FeeBoundaryFinding,
+  AssetFeeAudit,
+  FeeBoundaryReport,
+} from './compliance/feeBoundaryAnalyzer.js';
+export { IbanBicValidator, IBAN_COUNTRY_SPECS, ibanMod97 } from './compliance/ibanBicValidator.js';
+export type {
+  IbanCountrySpec,
+  IbanValidationResult,
+  BicValidationResult,
+  SchemaAuditResult,
+} from './compliance/ibanBicValidator.js';
+export {
+  TaxReconciliationValidator,
+  LOT_METHODS,
+  ISO4217_CURRENCIES,
+  parseStrictUtcTimestamp,
+  isCanonicalStellarAsset,
+  parseReconciliationCsv,
+} from './compliance/taxReconciliationValidator.js';
+export type {
+  LotMethod,
+  TaxReconciliationOptions,
+  AssetReconciliationSummary,
+  UnmatchedDisposal,
+  TaxReconciliationReport,
+} from './compliance/taxReconciliationValidator.js';
+export {
   K8sIngressCertManagerAuditor,
   auditK8sManifests,
   gitopsRules,
@@ -861,6 +916,101 @@ export {
   sep30Rules,
 } from './protocols/sep30Verifier.js';
 export type { Sep30Options, Sep30Result } from './protocols/sep30Verifier.js';
+export {
+  BIP39_ROUNDS,
+  BIP39_SEED_BYTES,
+  MAX_HARDENED_INDEX,
+  SEP5_TEST_VECTORS,
+  Sep5DerivationVerifier,
+  STELLAR_COIN_TYPE,
+  deriveHardenedChild,
+  deriveMasterKey,
+  deriveSep5PrefixKey,
+  deriveSep5PublicKey,
+  mnemonicToSeed,
+  normalizeMnemonic,
+  normalizePassphrase,
+  parseSep5Path,
+  renderSep5Report,
+  verifySep5,
+} from './protocols/sep5Verifier.js';
+export type {
+  Sep5SelfTestReport,
+  Sep5TestVector,
+  Sep5VerificationResult,
+  Sep5Node,
+  VectorCheck,
+} from './protocols/sep5Verifier.js';
+export {
+  SEP40_ASSET_UNION,
+  SEP40_PRICE_DATA_STRUCT,
+  SEP40_REQUIRED_FUNCTIONS,
+  SEP40_RULES,
+  Sep40OracleValidator,
+  SorobanSep40Client,
+  assetKey,
+  computeSeparatedTwap,
+  decodeSep40Asset,
+  decodeSep40ContractSpec,
+  decodeSep40PriceData,
+  encodeSep40Asset,
+  renderSep40Report,
+  validateSep40Feed,
+} from './protocols/sep40OracleValidator.js';
+export type {
+  Sep40Asset,
+  Sep40ContractSpec,
+  Sep40Diagnostic,
+  Sep40FeedSnapshot,
+  Sep40FunctionSpec,
+  Sep40PriceData,
+  Sep40StructSpec,
+  Sep40TwapResult,
+  Sep40Type,
+  Sep40UnionSpec,
+  Sep40ValidationReport,
+  Sep40VerifyOnChainOptions,
+} from './protocols/sep40OracleValidator.js';
+export {
+  DEFAULT_MIN_SAFETY_MARGIN_SECONDS,
+  HtlcSafetyVerifier,
+  MIN_PREIMAGE_BYTES,
+  checkPreimage,
+  decodeHashLockSigner,
+  encodeHashLockSigner,
+  renderHtlcReport,
+  sha256Preimage,
+  verifyHtlc,
+} from './classic/htlcSafetyVerifier.js';
+export type {
+  HtlcAccountSigner,
+  HtlcAccountSnapshot,
+  HtlcEnvelopeSummary,
+  HtlcFinding,
+  HtlcReport,
+  HtlcVerificationInput,
+} from './classic/htlcSafetyVerifier.js';
+export {
+  DEFAULT_BASE_RESERVE_XLM,
+  PreAuthTxAuditor,
+  auditPreAuthTxSigners,
+  classifyPreAuthEnvelope,
+  fetchAccountForPreAuthAudit,
+  parsePreAuthAccountSnapshot,
+  preAuthTxHash,
+  preAuthTxKeyForTransaction,
+  renderPreAuthReport,
+} from './classic/preAuthTxAuditor.js';
+export type {
+  PreAuthAccountSnapshot,
+  PreAuthAuditInput,
+  PreAuthAuditReport,
+  PreAuthCleanupStep,
+  PreAuthSignerInput,
+  PreAuthSignerReport,
+  PreAuthStatus,
+  PreSignedEnvelopeInput,
+} from './classic/preAuthTxAuditor.js';
 export {
   PromotionalPricingVerifier,
   collectPromoClaims,
@@ -2072,3 +2222,28 @@ export {
   isSchemaFormat,
 } from './generators/typedConfigSchema.js';
 export type { DhallPackage, SchemaFormat } from './generators/typedConfigSchema.js';
+
+export { MicaComplianceValidator } from './compliance/micaValidator.js';
+export type {
+  MicaOptions,
+  MicaReadiness,
+  MicaCurrencyReadiness,
+  MicaClassification,
+} from './compliance/micaValidator.js';
+export { LeiComplianceVerifier, leiCheckDigits } from './compliance/leiVerifier.js';
+export type { LeiOptions, LeiEvidence, LeiVerification } from './compliance/leiVerifier.js';
+export { Iso4217CurrencyValidator } from './compliance/iso4217Validator.js';
+export type { Iso4217Validation } from './compliance/iso4217Validator.js';
+export {
+  ISO4217_ACTIVE,
+  ISO4217_WITHDRAWN,
+  ISO4217_REPLACEMENTS,
+  ISO4217_SNAPSHOT_DATE,
+} from './compliance/iso4217Data.js';
+export type { Iso4217Entry } from './compliance/iso4217Data.js';
+export { Iso20022MappingVerifier } from './compliance/iso20022Verifier.js';
+export type {
+  Iso20022Options,
+  Iso20022Result,
+  Iso20022Mapping,
+} from './compliance/iso20022Verifier.js';

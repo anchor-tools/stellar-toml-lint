@@ -70,6 +70,65 @@ deletion_after_closure = "P7Y"
   );
   await writeFile(file('geoip.json'), '{"1.1.1.1":"US"}');
   await writeFile(file('invalid.json'), '{}');
+  await writeFile(
+    file('jurisdictions.json'),
+    JSON.stringify({
+      stellar_toml: { allowed_countries: ['US', 'GB'], blocked_countries: ['KP'] },
+      sep24: { country_codes: ['US', 'GB'] },
+      sep38: { country_codes: ['USA', 'GBR'] },
+    }),
+  );
+  await writeFile(
+    file('jurisdictions-bad.json'),
+    JSON.stringify({
+      allowed_countries: ['UK', 'KP'],
+    }),
+  );
+  await writeFile(
+    file('fee-info.json'),
+    JSON.stringify({
+      deposit: {
+        USDC: { min_amount: '10', max_amount: '1000', fee_fixed: '1', fee_percent: '0.5' },
+      },
+    }),
+  );
+  await writeFile(
+    file('fee-info-bad.json'),
+    JSON.stringify({
+      deposit: {
+        USDC: { min_amount: '5', max_amount: '1000', fee_fixed: '6' },
+      },
+    }),
+  );
+  await writeFile(
+    file('tax-ledger.json'),
+    JSON.stringify([
+      {
+        timestamp: '2026-01-01T00:00:00Z',
+        ledger_sequence: 1,
+        operation_index: 0,
+        type: 'acquisition',
+        asset: 'native',
+        quantity: '10',
+        cost_basis: '10',
+        fee_asset: 'native',
+        fee_amount: '0.00001',
+        valuation_currency: 'USD',
+      },
+      {
+        timestamp: '2026-01-02T00:00:00Z',
+        ledger_sequence: 2,
+        operation_index: 0,
+        type: 'disposal',
+        asset: 'native',
+        quantity: '5',
+        proceeds: '8',
+        fee_asset: 'native',
+        fee_amount: '0.00001',
+        valuation_currency: 'USD',
+      },
+    ]),
+  );
 });
 afterAll(async () => {
   await rm(directory, { recursive: true, force: true });
@@ -83,6 +142,10 @@ describe('built compliance CLI', () => {
       'verify-redemption-sla',
       'audit-sanctions-cadence',
       'audit-data-residency',
+      'verify-jurisdictions',
+      'audit-fee-bounds',
+      'verify-bank-id',
+      'audit-tax-export',
       'pol build',
       'pol verify',
     ])
@@ -198,9 +261,67 @@ describe('built compliance CLI', () => {
     ['verify-redemption-sla', '--file', 'a', '--file', 'b'],
     ['audit-sanctions-cadence', '--file', 'a', '--at', 'not a timestamp'],
     ['audit-sanctions-cadence', '--file', 'a', '--max-refresh-hours', '0'],
+    ['verify-jurisdictions'],
+    ['audit-fee-bounds'],
+    ['verify-bank-id'],
+    ['audit-tax-export', '--file', 'a', '--method', 'INVALID'],
   ])('returns usage errors for %j', async (...args) => {
     const result = await cli(args);
     expect(result.code).toBe(2);
     expect(result.stderr.length).toBeGreaterThan(0);
+  });
+  it('runs verify-jurisdictions in strict mode', async () => {
+    const jOk = await cli([
+      'verify-jurisdictions',
+      '--file',
+      file('jurisdictions.json'),
+      '--strict',
+    ]);
+    expect(jOk.code).toBe(0);
+    expect(JSON.parse(jOk.stdout).ok).toBe(true);
+
+    const jBad = await cli([
+      'verify-jurisdictions',
+      '--file',
+      file('jurisdictions-bad.json'),
+      '--strict',
+    ]);
+    expect(jBad.code).toBe(1);
+    expect(JSON.parse(jBad.stdout).ok).toBe(false);
+  });
+  it('runs audit-fee-bounds on valid and negative-payout fee schedules', async () => {
+    const fOk = await cli(['audit-fee-bounds', '--file', file('fee-info.json')]);
+    expect(fOk.code).toBe(0);
+    expect(JSON.parse(fOk.stdout).ok).toBe(true);
+
+    const fBad = await cli(['audit-fee-bounds', '--file', file('fee-info-bad.json')]);
+    expect(fBad.code).toBe(1);
+    expect(JSON.parse(fBad.stdout).ok).toBe(false);
+  });
+  it('runs verify-bank-id for IBAN and BIC vectors', async () => {
+    const bankOk = await cli([
+      'verify-bank-id',
+      '--iban',
+      'DE89370400440532013000',
+      '--bic',
+      'DEUTDEFF',
+    ]);
+    expect(bankOk.code).toBe(0);
+    expect(JSON.parse(bankOk.stdout).ok).toBe(true);
+
+    const bankBad = await cli(['verify-bank-id', '--iban', 'DE88370400440532013000']);
+    expect(bankBad.code).toBe(1);
+    expect(JSON.parse(bankBad.stdout).ok).toBe(false);
+  });
+  it('runs audit-tax-export with FIFO lot matching', async () => {
+    const taxOk = await cli([
+      'audit-tax-export',
+      '--file',
+      file('tax-ledger.json'),
+      '--method',
+      'FIFO',
+    ]);
+    expect(taxOk.code).toBe(0);
+    expect(JSON.parse(taxOk.stdout).ok).toBe(true);
   });
 });
