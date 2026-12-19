@@ -381,6 +381,12 @@ stellar-toml-lint audit-git-sigs --range origin/main..HEAD --allowed-keys .githu
 
 # Audit the cloud trust policy that lets CI deploy, optionally against a sample token
 stellar-toml-lint audit-oidc-policy --policy trust-policy.json --token-file token.jwt
+
+# Flag asset icons that are near-identical copies of an official asset icon but issued by another key
+stellar-toml-lint audit-icon-clones --image icons/usdc.png --issuer GABC... --catalog icon-hashes.json
+
+# Verify a minisign-signed release manifest and stream-hash the target binary against it
+stellar-toml-lint verify-release --sums SHA256SUMS.txt --sig SHA256SUMS.txt.minisig --pubkey RW... --file stellar-toml-lint-linux-x64
 ```
 
 Each command takes `--format json` and exits `0` on success, `1` on findings, and `2` on bad usage.
@@ -401,6 +407,13 @@ Each command takes `--format json` and exits `0` on success, `1` on findings, an
 - **`audit-oidc-policy`** reads AWS role trust policies, GCP workload identity pool providers, and
   Azure federated identity credentials, as JSON or YAML. It checks claims but does not verify the
   token's signature. Prefer `--token-file` to `--token`, which leaves the token in shell history.
+- **`audit-icon-clones`** decodes a PNG icon in pure TypeScript, computes a 64-bit perceptual dHash,
+  and flags near-identical copies (Hamming distance ≤ 8) of official asset icons unless the supplied
+  issuer matches the official issuer. Use `--catalog` to supply or override the official hash catalog.
+- **`verify-release`** verifies a minisign detached signature over a GNU `SHA256SUMS.txt` manifest
+  (Ed25519 legacy or BLAKE2b-512 prehashed), checks the trusted comment signature, parses the
+  manifest, stream-hashes the target binary with constant memory, and compares SHA-256 digests using
+  `crypto.timingSafeEqual`.
 
 ### OpenTelemetry trace context audit
 
