@@ -414,7 +414,12 @@ describe('createSocketTransport', () => {
   });
 
   async function listen(onConnection: (socket: Socket) => void): Promise<number> {
-    const server = createServer(onConnection);
+    const server = createServer((socket) => {
+      // The reader hangs up at its byte cap while the server may still be
+      // writing; the resulting reset is expected, not a test failure.
+      socket.on('error', () => undefined);
+      onConnection(socket);
+    });
     servers.push(server);
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     return (server.address() as AddressInfo).port;
