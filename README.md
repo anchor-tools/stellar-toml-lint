@@ -75,7 +75,7 @@ chmod +x stellar-toml-lint-linux-x64
 sudo install -m 0755 stellar-toml-lint-linux-x64 /usr/local/bin/stellar-toml-lint
 ```
 
-Assets are published for Linux x64 (glibc and musl), Linux ARM64, macOS Intel, macOS Apple Silicon, and Windows x64. These binaries have no Node.js runtime dependency. The npm package remains available for Node.js 20+ users. Runtime dependencies for the npm package are `smol-toml`, `@stellar/stellar-base`, and `openpgp`; the pure-JS `@noble/curves` and `@noble/hashes` are installed transitively by `@stellar/stellar-base`.
+Assets are published for Linux x64 (glibc and musl), Linux ARM64, macOS Intel, macOS Apple Silicon, and Windows x64. These binaries have no Node.js runtime dependency. The npm package remains available for Node.js 20+ users. Runtime dependencies for the npm package are `smol-toml`, `@stellar/stellar-base`, `openpgp`, and `fast-xml-parser`; the pure-JS `@noble/curves` and `@noble/hashes` are installed transitively by `@stellar/stellar-base`.
 
 Releases are generated from Conventional Commits on `main`: `fix:` creates a patch release, `feat:` creates a minor release, and `BREAKING CHANGE:` creates a major release. The release workflow updates the npm and VS Code versions, changelog, GitHub release, and npm provenance.
 Commit a `.stellartomlrc.json` next to your `stellar.toml` to record the project's rule policy once
@@ -298,14 +298,18 @@ stellar-toml-lint verify-ledger-chain --file ledger-001.xdr.gz
 
 ### Classic operation audits
 
-Two commands check a classic Stellar operation before anyone signs it. Neither signs or
-submits anything.
+Four commands check classic Stellar operations, signers and HTLCs before anyone signs it.
+None of them signs or submits anything.
 
 ```bash
 # Can this account be merged yet? What has to be cleared first?
 stellar-toml-lint simulate-merge --source G... --dest G... [--ledger <n>] [--format text|json]
 # What would this BumpSequenceOp do to the account and to its pre-signed envelopes?
 stellar-toml-lint audit-bump-seq --current-seq <n> --bump-to <m> [--envelopes <glob|dir>]
+# Are this HTLC's preimage, timeouts and escrow account lock safe?
+stellar-toml-lint verify-htlc --claim-xdr <xdr> --refund-xdr <xdr> [--preimage-hex <hex>]
+# Are any PreAuthTx (T...) signers dead state locking base reserve?
+stellar-toml-lint audit-preauth --account G... [--tx-dir <dir>] [--snapshot <file>]
 ```
 
 **`simulate-merge`** reads the source and destination from Horizon (`--horizon <url>`, default
@@ -349,15 +353,54 @@ numbers is a warning. With `--envelopes` (a file, a directory or a glob of base6
 Use `--network public|testnet|futurenet|<passphrase>` so the envelope hashes match your network.
 Exit code `1` when any finding is an error.
 
+**`verify-htlc`** checks a hash-locked (`X...`) HTLC claim/refund pair. It validates the `X...`
+signer, enforces a preimage of at least 32 bytes, and compares `sha256(preimage)` with the signer
+(`--preimage-hex <hex>` or `--preimage-file <file>`). It asserts the timeout ordering
+`T_refund_initiator > T_refund_responder + 3600s` (pass `--responder-refund-file <file>` for the
+responder chain refund, otherwise the claim envelope's `maxTime` is the responder cutoff) and flags
+margins below one hour. With `--account-snapshot <file>` and `--refund-signer <G...>` it also
+checks that the escrow master key weight is `0`, that the hash signer and refund signer each reach
+the medium threshold, and that no other single signer can extract funds alone.
+
+**`audit-preauth`** reads an account from `--snapshot <file>` or Horizon (`--horizon <url>`,
+default the public network) and inspects every `T...` (`PreAuthTx`) signer. `--tx-dir <dir>` (or
+`--tx-file <file>`) supplies pre-signed envelopes; each signer is matched by its transaction hash
+for the selected network and classified as `valid`, `queued`, `not-yet-valid`, `invalidated`
+(sequence passed), `expired`, `wrong-network`, `wrong-account` or `orphaned`. Dead signers each
+lock one base reserve (0.5 XLM by default, `--base-reserve <xlm>`), which the report totals, and
+the report recommends the `SetOptionsOp` that removes each dead signer (weight `0`).
+
 ### Soroban DeFi and wallet verifiers
 
-These commands read local JSON or WASM files only; they never contact the network.
+`verify-sep5` runs fully offline: it implements BIP-39 PBKDF2-HMAC-SHA512 seed expansion with
+NFKD normalization and SLIP-0010 Ed25519 hardened derivation in pure TypeScript, enforces the
+hardened-only `m/44'/148'/i'` layout (rejecting non-hardened and wrong coin-type paths), and
+`--self-test` checks all five official SEP-5 vectors (12-, 15- and 24-word mnemonics, plus a
+passphrased vector). The CLI refuses a mnemonic passed as `--mnemonic` unless
+`--test-vector-only` is set; use `--mnemonic-file` or stdin instead, and only `G...` public keys
+are ever printed — never the seed or a secret key.
+
+`verify-sep40` inspects the contract's `contractspecv0` section for the seven SEP-40 functions
+(`base`, `assets`, `decimals`, `resolution`, `price`, `prices`, `lastprice`), the `PriceData`
+struct and the `Asset` union (`Stellar(Address)` / `Other(Symbol)`). It simulates the read-only
+calls through Soroban RPC (`--rpc-url <url>`, or `--fixture <file>` with `wasmBase64` and `feed`
+for an offline run) and flags stale, future, misaligned, zero or negative prices, non-monotonic
+history, and TWAPs outside the record range. Exit code `1` on any error.
+
+The remaining commands in this section read local JSON or WASM files only; they never contact the network.
 
 ```bash
 # Check a WebAuthn passkey assertion before __check_auth hands it to secp256r1_verify:
 # rpIdHash, User Present / User Verified flags, origin, challenge binding to the
 # Soroban signature_payload, low-S form and the P-256 signature itself
 stellar-toml-lint verify-passkey --assertion assertion.json --domain wallet.example.com
+
+# Verify SEP-5 BIP-39 / SLIP-0010 derivation paths and the official SEP-5 test vectors
+stellar-toml-lint verify-sep5 --self-test
+stellar-toml-lint verify-sep5 --path "m/44'/148'/0'" --mnemonic-file mnemonic.txt
+
+# Validate a SEP-40 Soroban price-oracle contract spec, simulated feed, freshness and TWAP
+stellar-toml-lint verify-sep40 --contract-id C... --rpc-url https://soroban-testnet.stellar.org
 
 # Price BLS12-381 host calls (Protocol 22, CAP-0059) against the per-transaction CPU and memory
 # limits: a Groth16 verifier with 5 public inputs, or explicit MSM and pairing sizes. --params
