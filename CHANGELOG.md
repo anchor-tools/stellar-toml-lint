@@ -7,7 +7,41 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Add opt-in MiCA technical readiness, exact LEI/GLEIF verification, dated offline ISO 4217 validation and secure pacs.008/camt.053 memo mapping, with four CLI commands and package exports. No legal certification or transaction submission is implied.
+
 ### Added
+
+- `Sep5DerivationVerifier` and `verify-sep5` command: pure TypeScript BIP-39 PBKDF2-SHA512 seed
+  expansion with NFKD normalization and SLIP-0010 Ed25519 hardened derivation, strict
+  `m/44'/148'/i'` hardened-only path validation, all five official SEP-5 test vectors, and CLI
+  guardrails that refuse mnemonics in shell history and never print seeds or secret keys.
+- `Sep40OracleValidator` and `verify-sep40` command: inspects a Soroban contract's
+  `contractspecv0` section for the SEP-40 `PriceFeedTrait` functions, `PriceData` struct and
+  `Asset` union, simulates the read-only calls through Soroban RPC (or an offline fixture), and
+  checks price freshness against `resolution()`, positive prices and TWAP history ordering.
+- `HtlcSafetyVerifier` and `verify-htlc` command: validates `X...` hash-locked signers, enforces
+  32-byte preimages and SHA-256 matching, checks atomic-swap timeout margins (`T_refund_initiator >
+T_refund_responder + 3600s`), and verifies the escrow master key is locked to weight 0 with no
+  unilateral signer.
+- `PreAuthTxAuditor` and `audit-preauth` command: matches `T...` signers against pre-signed
+  envelopes for the selected network, flags sequence-invalidated, expired, wrong-network and
+  orphaned signers, totals the locked base reserve, and recommends `SetOptionsOp` cleanup.
+- `SorobanPasskeyVerifier` and `verify-passkey` command: parses WebAuthn `authenticatorData`,
+  `clientDataJSON` and raw or DER `secp256r1` signatures, and checks the `rpIdHash` against the
+  home domain, the User Present and User Verified flags, the origin, the challenge binding to the
+  Soroban `signature_payload`, the low-S form that `secp256r1_verify` requires, and the P-256
+  signature over `authenticatorData || SHA-256(clientDataJSON)` with Node `crypto`.
+- `SorobanBlsBudgetEstimator` and `estimate-bls-budget` command: prices `bls12_381_*` host calls
+  (G1/G2 add, mul and MSM, multi-pairing check, map and hash to curve, subgroup checks and Fr
+  arithmetic) with the calibrated rs-soroban-env cost model, gives lower and upper CPU and memory
+  envelopes against the per-transaction limits, reads BLS imports from a contract's WASM import
+  table, and suggests batching pairings or trimming public inputs. Cost parameters and limits can
+  be overridden from JSON.
+- Opt-in compliance audits: KYC residency/retention matrices (`audit-data-residency`),
+  signed uint128 Maxwell Merkle-sum receipts with offline verification (`pol build` / `pol verify`),
+  timezone-aware redemption calendars (`verify-redemption-sla`), and screening provider/watchlist
+  freshness attestations (`audit-sanctions-cadence`). Includes injectable clocks and hosting lookups,
+  exact Horizon decimal supply comparison, JSON output, and documented evidence trust boundaries.
 
 - `LicenseComplianceScanner` and `audit-licenses` command: a dependency-free SPDX expression parser
   (`AND`, `OR`, `WITH`, parentheses) and a scanner for `package-lock.json` v2/v3 and `node_modules`

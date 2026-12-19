@@ -1,3 +1,4 @@
+import { iso4217Rules } from './iso4217.js';
 import type { Rule } from '../types.js';
 import { generalRules } from './general.js';
 import { documentationRules } from './documentation.js';
@@ -82,6 +83,7 @@ export const IAC_DEPLOYMENT_RULE = 'gitops/iac-deployment';
 
 /** Every rule, in report order. */
 export const allRules: Rule[] = [
+  ...iso4217Rules,
   ...generalRules,
   ...deprecationRules,
   ...documentationRules,
