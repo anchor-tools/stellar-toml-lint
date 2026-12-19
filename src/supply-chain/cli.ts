@@ -17,6 +17,7 @@ import {
   parseAllowedSigners,
   renderGitSignatureReport,
 } from './gitSignatureVerifier.js';
+import { IconPerceptualHashDetector, type IconCloneReport } from './iconHashDetector.js';
 import {
   LICENSE_POLICIES,
   LicenseComplianceScanner,
@@ -34,12 +35,19 @@ import {
   parsePolicySource,
   renderOidcReport,
 } from './oidcWorkloadValidator.js';
+import { printable } from './printable.js';
+import {
+  ReleaseSignatureVerifier,
+  type ReleaseVerificationReport,
+} from './releaseSignatureVerifier.js';
 
 export const SUPPLY_CHAIN_COMMANDS: ReadonlySet<string> = new Set([
   'audit-licenses',
   'bundle',
   'audit-git-sigs',
   'audit-oidc-policy',
+  'audit-icon-clones',
+  'verify-release',
 ]);
 
 export const SUPPLY_CHAIN_USAGE = `SUPPLY-CHAIN COMMANDS
@@ -62,6 +70,13 @@ export const SUPPLY_CHAIN_USAGE = `SUPPLY-CHAIN COMMANDS
                           [--token <jwt> | --token-file <file>] [--strict]
                           [--format text|json]
                           Audit an AWS, GCP, or Azure OIDC trust policy
+  stellar-toml-lint audit-icon-clones --image <file.png> --issuer <G...>
+                          [--catalog <hashes.json>] [--format text|json]
+                          Flag near-identical clones of official asset icons
+  stellar-toml-lint verify-release --sums <SHA256SUMS.txt>
+                          --sig <SHA256SUMS.txt.minisig> --pubkey <RW...>
+                          --file <binary> [--format text|json]
+                          Verify a minisign-signed manifest and binary digest
 `;
 
 interface Flags {
@@ -136,6 +151,8 @@ export async function runSupplyChainCommand(command: string, argv: string[]): Pr
   if (command === 'audit-licenses') return auditLicenses(argv);
   if (command === 'audit-git-sigs') return auditGitSignatures(argv);
   if (command === 'audit-oidc-policy') return auditOidcPolicy(argv);
+  if (command === 'audit-icon-clones') return auditIconClones(argv);
+  if (command === 'verify-release') return verifyRelease(argv);
   const [action, ...rest] = argv;
   if (action === 'create') return createBundle(rest);
   if (action === 'verify') return verifyBundle(rest);
@@ -197,6 +214,81 @@ function auditOidcPolicy(argv: string[]): number {
   );
   const clean = report.ok && !(flags.has('--strict') && report.findings.length > 0);
   return clean && token?.accepted !== false ? 0 : 1;
+}
+
+function renderIconCloneReport(report: IconCloneReport): string {
+  const lines = [
+    `Icon clone audit for ${printable(report.issuer)}`,
+    `  dHash: ${report.dhash} (${report.width}x${report.height})`,
+    `  catalog: ${report.catalogSize} entries, threshold ${report.threshold}`,
+  ];
+  if (report.ok) {
+    lines.push('  PASS: no matching official asset icon from a different issuer');
+  } else {
+    lines.push(`  FAIL: ${report.findings.length} unauthorized icon clone match(es)`);
+    for (const finding of report.findings) {
+      lines.push(
+        `  - ${printable(finding.asset)} (${printable(finding.officialIssuer)}): ` +
+          `distance ${finding.distance} <= ${report.threshold}`,
+      );
+    }
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+function auditIconClones(argv: string[]): number {
+  const flags = parseFlags(argv, ['--image', '--issuer', '--catalog']);
+  const imagePath = required(flags, '--image', 'audit-icon-clones');
+  const issuer = required(flags, '--issuer', 'audit-icon-clones');
+  if (!issuer.startsWith('G')) {
+    throw new Error('--issuer must be a Stellar public key starting with G.');
+  }
+  const catalogPath = flags.one('--catalog');
+  const catalog = catalogPath === undefined ? undefined : parseJsonFile(catalogPath);
+  const detector = new IconPerceptualHashDetector(catalog === undefined ? {} : { catalog });
+  const report = detector.detect(readFileSync(imagePath), issuer);
+  emit(flags, report, () => renderIconCloneReport(report));
+  return report.ok ? 0 : 1;
+}
+
+function renderReleaseVerification(report: ReleaseVerificationReport): string {
+  const lines = [`Release verification for ${printable(report.file)}`];
+  if (report.signature.ok) {
+    lines.push(
+      `  signature: VERIFIED (${report.signature.algorithm ?? 'unknown'}, key ${report.signature.keyId ?? 'unknown'})`,
+    );
+    if (report.signature.trustedComment !== undefined) {
+      lines.push(`  trusted comment: ${printable(report.signature.trustedComment)}`);
+    }
+  } else {
+    lines.push(`  signature: FAIL (${report.signature.status})`);
+  }
+  if (report.checksum.ok) {
+    lines.push(`  checksum: VERIFIED (${report.checksum.actualSha256 ?? ''})`);
+  } else {
+    lines.push(`  checksum: FAIL (${report.checksum.status})`);
+    if (report.checksum.expectedSha256 !== undefined) {
+      lines.push(`    expected: ${report.checksum.expectedSha256}`);
+    }
+    if (report.checksum.actualSha256 !== undefined) {
+      lines.push(`    actual:   ${report.checksum.actualSha256}`);
+    }
+  }
+  for (const error of report.errors) lines.push(`  error: ${printable(error)}`);
+  lines.push(`  result: ${report.ok ? 'PASS' : 'FAIL'}`);
+  return `${lines.join('\n')}\n`;
+}
+
+async function verifyRelease(argv: string[]): Promise<number> {
+  const flags = parseFlags(argv, ['--sums', '--sig', '--pubkey', '--file']);
+  const report = await new ReleaseSignatureVerifier().verifyRelease({
+    sumsPath: required(flags, '--sums', 'verify-release'),
+    sigPath: required(flags, '--sig', 'verify-release'),
+    pubkey: required(flags, '--pubkey', 'verify-release'),
+    filePath: required(flags, '--file', 'verify-release'),
+  });
+  emit(flags, report, () => renderReleaseVerification(report));
+  return report.ok ? 0 : 1;
 }
 
 /** Reads a directory tree into `relative/path` → contents. Symlinks are skipped. */
