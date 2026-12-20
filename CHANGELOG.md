@@ -7,8 +7,152 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Add opt-in MiCA technical readiness, exact LEI/GLEIF verification, dated offline ISO 4217 validation and secure pacs.008/camt.053 memo mapping, with four CLI commands and package exports. No legal certification or transaction submission is implied.
+
 ### Added
 
+- `Sep5DerivationVerifier` and `verify-sep5` command: pure TypeScript BIP-39 PBKDF2-SHA512 seed
+  expansion with NFKD normalization and SLIP-0010 Ed25519 hardened derivation, strict
+  `m/44'/148'/i'` hardened-only path validation, all five official SEP-5 test vectors, and CLI
+  guardrails that refuse mnemonics in shell history and never print seeds or secret keys.
+- `Sep40OracleValidator` and `verify-sep40` command: inspects a Soroban contract's
+  `contractspecv0` section for the SEP-40 `PriceFeedTrait` functions, `PriceData` struct and
+  `Asset` union, simulates the read-only calls through Soroban RPC (or an offline fixture), and
+  checks price freshness against `resolution()`, positive prices and TWAP history ordering.
+- `HtlcSafetyVerifier` and `verify-htlc` command: validates `X...` hash-locked signers, enforces
+  32-byte preimages and SHA-256 matching, checks atomic-swap timeout margins (`T_refund_initiator >
+T_refund_responder + 3600s`), and verifies the escrow master key is locked to weight 0 with no
+  unilateral signer.
+- `PreAuthTxAuditor` and `audit-preauth` command: matches `T...` signers against pre-signed
+  envelopes for the selected network, flags sequence-invalidated, expired, wrong-network and
+  orphaned signers, totals the locked base reserve, and recommends `SetOptionsOp` cleanup.
+- `SorobanPasskeyVerifier` and `verify-passkey` command: parses WebAuthn `authenticatorData`,
+  `clientDataJSON` and raw or DER `secp256r1` signatures, and checks the `rpIdHash` against the
+  home domain, the User Present and User Verified flags, the origin, the challenge binding to the
+  Soroban `signature_payload`, the low-S form that `secp256r1_verify` requires, and the P-256
+  signature over `authenticatorData || SHA-256(clientDataJSON)` with Node `crypto`.
+- `SorobanBlsBudgetEstimator` and `estimate-bls-budget` command: prices `bls12_381_*` host calls
+  (G1/G2 add, mul and MSM, multi-pairing check, map and hash to curve, subgroup checks and Fr
+  arithmetic) with the calibrated rs-soroban-env cost model, gives lower and upper CPU and memory
+  envelopes against the per-transaction limits, reads BLS imports from a contract's WASM import
+  table, and suggests batching pairings or trimming public inputs. Cost parameters and limits can
+  be overridden from JSON.
+- Opt-in compliance audits: KYC residency/retention matrices (`audit-data-residency`),
+  signed uint128 Maxwell Merkle-sum receipts with offline verification (`pol build` / `pol verify`),
+  timezone-aware redemption calendars (`verify-redemption-sla`), and screening provider/watchlist
+  freshness attestations (`audit-sanctions-cadence`). Includes injectable clocks and hosting lookups,
+  exact Horizon decimal supply comparison, JSON output, and documented evidence trust boundaries.
+
+- `LicenseComplianceScanner` and `audit-licenses` command: a dependency-free SPDX expression parser
+  (`AND`, `OR`, `WITH`, parentheses) and a scanner for `package-lock.json` v2/v3 and `node_modules`
+  with `permissive`, `apache2-compatible` and custom JSON policies. Reports copyleft, missing,
+  `UNLICENSED` and non-SPDX licenses with the dependency path that pulls them in.
+- `OfflineAuditBundler` and `bundle create` / `bundle verify` commands (alias `--bundle-offline`):
+  reproducible, SHA-256-manifested audit bundles for air-gapped networks. Verification checks every
+  entry, warns about stale Tier-1 snapshots, and lints with all TCP, UDP, DNS and `fetch` blocked.
+- `GitSignatureVerifier` and `audit-git-sigs` command: requires every commit in a range that touches
+  `stellar.toml` or a security policy file, and any given release tag, to carry a valid GPG or SSH
+  signature from an allowlisted key.
+- `OidcWorkloadValidator` and `audit-oidc-policy` command: audits AWS, GCP and Azure OIDC trust
+  policies for wildcard subjects, pull-request access, unlocked refs, and unpinned audiences,
+  issuers and environments, and evaluates sample token claims against the policy.
+
+- `RpcFeeVersionMatrixTester` and `audit-rpc-feestats` command for Soroban RPC
+  `getFeeStats` / `getVersionInfo` compatibility and fee-percentile validation across providers.
+- `HorizonEffectsWatchdog` and `watch-effects` command with severity classification, durable
+  paging-token cursors, and incident webhook dispatch for privileged account effects.
+- `FriendbotSandboxHarness` and `sandbox provision` command for guarded Testnet/Futurenet
+  ephemeral sandbox accounts, setup operations, stellar.toml generation, and teardown.
+- `LedgerHashChainVerifier` and `verify-ledger-chain` command for RFC 5531 record-marked
+  `LedgerHeaderHistoryEntry` XDR hash-chain continuity checks.
+
+- `--verify-por-feed` / `stellar-toml-lint verify-por-feed --domain <domain>`
+  (`src/bridges/chainlinkPorVerifier.ts`): validates Chainlink Proof of Reserve feeds declared in
+  `[DOCUMENTATION.PROOF_OF_RESERVES]` or `CURRENCIES[].chainlink_por` (`por/invalid-feed`) and, under
+  `--check-network`, reads `decimals()` and `latestRoundData()` over EVM JSON-RPC
+  (`por/rpc-unavailable`, `por/invalid-answer`, `por/incomplete-round`, `por/stale-feed` beyond a
+  heartbeat of at most 86400s), compares the reserve with the Horizon supply
+  (`por/supply-unavailable`, `por/undercollateralized`) and reports the ratio
+  (`por/collateralization`).
+
+- `stellar-toml-lint audit-wormhole-vaa --vaa <hex|base64> [--guardian-set <file.json>]`
+  (`src/bridges/wormholeVaaAuditor.ts`): parses VAA headers, signatures, bodies and token transfer
+  payloads (`wormhole/malformed-vaa`, `wormhole/unsupported-version`, `wormhole/malformed-payload`),
+  recovers each guardian signature with a dependency-free Keccak-256 / secp256k1 implementation
+  (`src/bridges/evmCrypto.ts`) and enforces the two-thirds quorum (`wormhole/invalid-guardian-index`,
+  `wormhole/invalid-signature`, `wormhole/insufficient-quorum`, `wormhole/guardian-set-mismatch`,
+  `wormhole/expired-guardian-set`, `wormhole/unverified-signatures`).
+
+- `--verify-solana-bridge` / `stellar-toml-lint verify-solana-bridge --domain <domain>`
+  (`src/bridges/solanaEscrowVerifier.ts`): validates `CURRENCIES[].solana_bridge` base58 addresses
+  (`solbridge/invalid-config`) and, under `--check-network`, checks the escrow is an SPL token account
+  for the declared mint (`solbridge/escrow-mismatch`), reads `getTokenAccountBalance`
+  (`solbridge/rpc-unavailable`) and requires locked >= minted with exact decimal normalization
+  (`solbridge/supply-unavailable`, `solbridge/reserve-deficit`).
+
+- `--audit-erc4626-vaults` (`src/bridges/erc4626VaultAuditor.ts`): validates
+  `CURRENCIES[].collateral_vaults` (`erc4626/invalid-vault`) and, under `--check-network`, calls
+  `asset()`, `decimals()`, `totalAssets()` and `convertToAssets()` (`erc4626/rpc-unavailable`) to flag
+  inconsistent accounting (`erc4626/inconsistent-accounting`), share prices below par or drifting from
+  the declared `share_price` (`erc4626/share-price-below-par`, `erc4626/share-price-drift`) and NAV
+  that does not cover the Stellar supply (`erc4626/supply-unavailable`, `erc4626/insufficient-nav`).
+- `stellar-toml-lint benchmark-bridge-latency --receipts <file> [--corridor <source-dest>]`
+  (`src/bridges/latencyBenchmark.ts`): pairs origin-chain lock/burn receipts with Stellar
+  mint/release receipts, normalises every timestamp to UTC (zone-less times are rejected, block
+  numbers are placed by per-chain checkpoint interpolation) and reports mean, standard deviation and
+  p99 latency per corridor with an SLA rating (`bridgelatency/invalid-receipt`,
+  `bridgelatency/negative-latency`, `bridgelatency/sla-breach`,
+  `bridgelatency/congested-corridor`, `bridgelatency/stalled-transfer`).
+
+- `--audit-bridge-replays <evidence.json>` (`src/bridges/eventReplayDetector.ts`): parses EVM
+  `Locked` logs, compares 32-byte hex values strictly and checks each final lock maps to exactly one
+  Stellar mint with the same amount and recipient, with reorg and confirmation-depth handling
+  (`bridgereplay/duplicate-mint`, `bridgereplay/unrecorded-lock`,
+  `bridgereplay/missing-replay-id`, `bridgereplay/orphan-mint`,
+  `bridgereplay/reorged-event-minted`, `bridgereplay/premature-mint`,
+  `bridgereplay/amount-mismatch`, `bridgereplay/recipient-mismatch`).
+
+- `--verify-attestations` / `stellar-toml-lint verify-attestations --domain <domain>`
+  (`src/bridges/bankAttestationVerifier.ts`): checks `[[DOCUMENTATION.ATTESTATIONS]]` and
+  `attestation_of_reserve` links, SHA-256 checksums and the 90 day freshness limit and, under
+  `--check-network`, downloads each PDF over verified HTTPS, hashes it and reads its metadata
+  without crashing on corrupted files (`attestation/invalid-url`, `attestation/missing-checksum`,
+  `attestation/expired`, `attestation/checksum-mismatch`, `attestation/corrupted-document`,
+  `attestation/unreachable`, `attestation/under-reserved`).
+
+- `--audit-burn-redemptions <evidence.json>` (`src/bridges/proofOfBurnValidator.ts`): verifies
+  wrapped-asset redemptions pay the issuer, a locked account or call the SAC `burn` function, that
+  supply falls by exactly the redeemed amount, and flags pseudo-burns (`burn/pseudo-burn`,
+  `burn/supply-mismatch`, `burn/invalid-redemption`, `burn/undeclared-asset`,
+  `burn/missing-withdraw-endpoint`).
+- `stellar-toml-lint audit-ciphers --domain <domain>` (`src/security/tlsCipherAuditor.ts`): pins a
+  native `node:tls` handshake to each of TLS 1.0, 1.1, 1.2 and 1.3, requires TLS 1.0/1.1 to be
+  rejected, checks the negotiated suites for forward secrecy and AEAD and prints an A+/A/B/F grade
+  (`tlscipher/legacy-protocol-accepted`, `tlscipher/no-modern-protocol`,
+  `tlscipher/no-forward-secrecy`, `tlscipher/non-aead-cipher`, `tlscipher/weak-cipher`,
+  `tlscipher/unreachable`). Sockets are destroyed on every path.
+
+- `--audit-hsts` (`src/security/hstsVerifier.ts`): reads `Strict-Transport-Security` on the domain
+  and every host `stellar.toml` declares and applies the Chromium preload criteria
+  (`hsts/missing-header`, `hsts/invalid-header`, `hsts/short-max-age`,
+  `hsts/missing-include-subdomains`, `hsts/missing-preload`, `hsts/unreachable`), printing a
+  compliance badge per host to stderr.
+
+- `--audit-emergency-pause` (`src/bridges/emergencyPauseValidator.ts`): checks `[[BRIDGES]]` for an
+  exported pause method, multisig or circuit breaker pause authority separate from unpause, a
+  timelocked unpause and a 24/7 `SECURITY_CONTACT` or `ORG_OFFICIAL_EMAIL`
+  (`bridgepause/invalid-bridge`, `bridgepause/missing-pause-method`,
+  `bridgepause/missing-unpause-method`, `bridgepause/unrestricted-pause-authority`,
+  `bridgepause/shared-pause-unpause-authority`, `bridgepause/missing-unpause-timelock`,
+  `bridgepause/missing-security-contact`, `bridgepause/contact-not-24x7`).
+
+- `--audit-bridge-quorum` / `stellar-toml-lint audit-bridge-quorum --domain <domain>`
+  (`src/bridges/bridgeQuorumAuditor.ts`): checks `[[BRIDGES]]` relayer keys and `THRESHOLD` against
+  the 2/3 BFT supermajority with integer math, relayer set rotations and, under `--check-network`,
+  staking bonds and slashing conditions from `STAKING_EVIDENCE_URL`
+  (`bridgequorum/below-supermajority`, `bridgequorum/minority-threshold`,
+  `bridgequorum/small-validator-set`, `bridgequorum/abrupt-rotation`,
+  `bridgequorum/insufficient-stake`, `bridgequorum/missing-slashing` and others).
 - Rule plugins, so a team can write the check SEP-1 does not define
   (`src/engine/semanticRuleEngine.ts`, `src/engine/ruleLoader.ts`, `--rules-dir <dir>`,
   `--plugin <spec>`). A module exports one rule as its `default` or a list as `rules`, and the rule
@@ -163,6 +307,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the pass is idempotent, and a file that does not parse is reported and left untouched (exit 1).
   `--dry-run` prints a unified diff instead of writing and exits 1 when a file is not already
   canonical, which is the CI gate; `--sort-keys -` sorts stdin to stdout.
+
+> > > > > > > maintainer/restore-main-ci-20261123
 
 - `--audit-esg-disclosures` (`src/protocols/esgComplianceVerifier.ts`): checks
   `[DOCUMENTATION.ORG_ESG]` for a carbon accounting methodology, renewable energy certificates, PUE
