@@ -1102,3 +1102,27 @@ export type {
   HeartbeatReport,
   HeartbeatWatchdogOptions,
 } from './overlay/heartbeatWatchdog.js';
+
+// Anchor API Pagination Continuity Verifier (Issue #774)
+export {
+  PaginationContinuityVerifier,
+  auditPagination,
+  compareTransactions,
+  renderPaginationReport,
+  DEFAULT_FULL_PAGE_LIMIT,
+  DEFAULT_MAX_PAGES,
+  DEFAULT_PAGE_SIZES,
+} from './resilience/paginationVerifier.js';
+export type {
+  PaginationAuditReport,
+  PaginationBaseline,
+  PaginationFinding,
+  PaginationFindingCode,
+  PaginationFindingSeverity,
+  PaginationOrder,
+  PaginationPage,
+  PaginationTermination,
+  PaginationTransaction,
+  PaginationVerifierOptions,
+  PaginationWalk,
+} from './resilience/paginationVerifier.js';
