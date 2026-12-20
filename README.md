@@ -232,6 +232,7 @@ and only `--write` changes the file. `--split` instead emits modular partials gr
 | `--verify-security-txt`       | Validate `/.well-known/security.txt` against RFC 9116 (also `verify-security-txt --domain <domain>`)                                           |
 | `--audit-ip-spoofing`         | Probe SEP endpoints with spoofed client IP headers for rate-limit bypass (requires `--check-network`)                                          |
 | `--audit-btc-reserves`        | Validate BTC `collateral_addresses`; with `--check-network` reconcile 6-conf UTXOs with supply                                                 |
+| `--audit-xno-reserves`        | Validate XNO `collateral_addresses`; with `--check-network` reconcile confirmed balances with supply                                           |
 | `--audit-opentelemetry`       | Probe SEP-6, SEP-24, SEP-31 and SEP-38 `/info` endpoints with W3C Trace Context headers and inspect response correlation evidence              |
 | `--audit-kyc-fsm`             | Audit SEP-12 customer status state machines for stuck or circular onboarding (use with `--domain`)                                             |
 | `--audit-cors`                | Probe every declared endpoint for wildcard-plus-credentials and unvalidated `Origin` CORS policies (OWASP)                                     |
