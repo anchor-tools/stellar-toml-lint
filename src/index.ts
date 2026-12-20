@@ -1808,6 +1808,25 @@ export type {
   HeartbeatReport,
   HeartbeatWatchdogOptions,
 } from './overlay/heartbeatWatchdog.js';
+// Scheduled Maintenance-Mode Verifier (Issue #775)
+export {
+  MaintenanceModeVerifier,
+  auditMaintenance,
+  parseRetryAfter,
+  renderMaintenanceReport,
+} from './resilience/maintenanceModeVerifier.js';
+export type {
+  MaintenanceAuditReport,
+  MaintenanceEndpointCheck,
+  MaintenanceFinding,
+  MaintenanceFindingCode,
+  MaintenanceFindingSeverity,
+  MaintenanceModeVerifierOptions,
+  RetryAfterParseResult,
+  RetryAfterReason,
+  StatusPageCheck,
+  WellKnownCheck,
+} from './resilience/maintenanceModeVerifier.js';
 export {
   Tier1QuorumAlignmentVerifier,
   parseQuorumConfig,
@@ -2277,3 +2296,27 @@ export type {
   Iso20022Result,
   Iso20022Mapping,
 } from './compliance/iso20022Verifier.js';
+
+// Anchor API Pagination Continuity Verifier (Issue #774)
+export {
+  PaginationContinuityVerifier,
+  auditPagination,
+  compareTransactions,
+  renderPaginationReport,
+  DEFAULT_FULL_PAGE_LIMIT,
+  DEFAULT_MAX_PAGES,
+  DEFAULT_PAGE_SIZES,
+} from './resilience/paginationVerifier.js';
+export type {
+  PaginationAuditReport,
+  PaginationBaseline,
+  PaginationFinding,
+  PaginationFindingCode,
+  PaginationFindingSeverity,
+  PaginationOrder,
+  PaginationPage,
+  PaginationTermination,
+  PaginationTransaction,
+  PaginationVerifierOptions,
+  PaginationWalk,
+} from './resilience/paginationVerifier.js';
