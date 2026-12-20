@@ -938,6 +938,27 @@ export type {
   Sep29WithdrawAsset,
 } from './protocols/sep29Verifier.js';
 export {
+  CONTRACT_META_SECTION,
+  RECOMMENDED_META_KEYS,
+  Sep46ContractMetaValidator,
+  WasmSectionError,
+  customSections,
+  decodeMetaSection,
+  isBareDomain,
+  isValidSourceRepo,
+  renderSep46Report,
+  sep46RuleIds,
+  sep46Rules,
+  validateSep46ContractMeta,
+} from './protocols/sep46MetaValidator.js';
+export type {
+  ContractMetaEntry,
+  DecodedMetaSection,
+  Sep46Options,
+  Sep46Ownership,
+  Sep46Result,
+} from './protocols/sep46MetaValidator.js';
+export {
   BIP39_ROUNDS,
   BIP39_SEED_BYTES,
   MAX_HARDENED_INDEX,

@@ -11,6 +11,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `Sep46ContractMetaValidator` and `verify-sep46` command: a pure TypeScript WASM custom-section
+  scanner and `SCMetaEntry` XDR decoder for `contractmetav0`, validation of the SEP-55
+  `home_domain` and `source_repo` keys and the `rsver`/`rssdkver` versions, duplicate-key and
+  malformed-entry detection, and a `--contract-id` check that the home domain's `stellar.toml`
+  lists the contract (#706).
 - `Sep29MemoRequiredVerifier` and `verify-sep29` command: checks that the accounts in
   `stellar.toml` set the SEP-29 `config.memo_required` data entry to exactly `"1"`, exempts muxed
   accounts, cross-checks assets that SEP-6/SEP-24 `/info` lets users withdraw, and prints the

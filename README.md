@@ -400,6 +400,19 @@ operation fixes it. `--mock-fixtures <dir>` runs it offline against recorded res
 stellar-toml-lint verify-sep29 --domain anchor.example.com
 ```
 
+`verify-sep46 --wasm <file.wasm>` reads a contract's SEP-46 `contractmetav0` sections (several
+are read as one, in file order; `contractenvmetav0` and `contractspecv0` are never touched) and
+decodes their `SCMetaEntry` XDR. It checks the SEP-55 keys: `home_domain` must be a bare domain and
+`source_repo` must be `github:<user>/<repo>` or an https repository URL. It also checks that
+`rsver`/`rssdkver` are semantic versions, and it flags duplicate keys, malformed entries and
+missing `home_domain`/`source_repo`. A contract with no metadata gets a warning, not a crash.
+`--domain` checks `home_domain` against a domain, and `--contract-id` fetches that domain's
+`stellar.toml` to prove it lists the contract. Without `--contract-id` it runs fully offline.
+
+```bash
+stellar-toml-lint verify-sep46 --wasm token.wasm --contract-id C... --domain example.com
+```
+
 The remaining commands in this section read local JSON or WASM files only; they never contact the network.
 
 ```bash
