@@ -610,6 +610,14 @@ export type {
   DriftType,
 } from './gitops/index.js';
 export type { LspCodeAction, LspRange, LspTextEdit, LspWorkspaceEdit } from './lsp/code-actions.js';
+export { createIvms101Rule, validateIvms101Payload } from './compliance/ivms101Validator.js';
+export {
+  createPrincipalsKeybaseRule,
+  lookupKeybaseHandle,
+  validateIdPhotoHash,
+} from './protocols/principalsKeybaseVerifier.js';
+export { createStrkeyValidatorRule, classifyStrkey } from './protocols/sep23StrkeyValidator.js';
+export { createSep39Rule } from './protocols/sep39Verifier.js';
 export {
   auditTomlAuthTree,
   simulateAuthTree,
@@ -1778,6 +1786,25 @@ export type {
   HeartbeatReport,
   HeartbeatWatchdogOptions,
 } from './overlay/heartbeatWatchdog.js';
+// Scheduled Maintenance-Mode Verifier (Issue #775)
+export {
+  MaintenanceModeVerifier,
+  auditMaintenance,
+  parseRetryAfter,
+  renderMaintenanceReport,
+} from './resilience/maintenanceModeVerifier.js';
+export type {
+  MaintenanceAuditReport,
+  MaintenanceEndpointCheck,
+  MaintenanceFinding,
+  MaintenanceFindingCode,
+  MaintenanceFindingSeverity,
+  MaintenanceModeVerifierOptions,
+  RetryAfterParseResult,
+  RetryAfterReason,
+  StatusPageCheck,
+  WellKnownCheck,
+} from './resilience/maintenanceModeVerifier.js';
 export {
   Tier1QuorumAlignmentVerifier,
   parseQuorumConfig,
@@ -2271,26 +2298,6 @@ export type {
   PaginationVerifierOptions,
   PaginationWalk,
 } from './resilience/paginationVerifier.js';
-
-// Scheduled Maintenance-Mode Verifier (Issue #775)
-export {
-  MaintenanceModeVerifier,
-  auditMaintenance,
-  parseRetryAfter,
-  renderMaintenanceReport,
-} from './resilience/maintenanceModeVerifier.js';
-export type {
-  MaintenanceAuditReport,
-  MaintenanceEndpointCheck,
-  MaintenanceFinding,
-  MaintenanceFindingCode,
-  MaintenanceFindingSeverity,
-  MaintenanceModeVerifierOptions,
-  RetryAfterParseResult,
-  RetryAfterReason,
-  StatusPageCheck,
-  WellKnownCheck,
-} from './resilience/maintenanceModeVerifier.js';
 
 // Reproducible Build & Tarball Parity Verifier (Issue #779)
 export {
