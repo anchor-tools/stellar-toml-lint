@@ -146,6 +146,10 @@ import {
 } from './gitops/incidentDispatcher.js';
 import { auditDockerfile, renderContainerReport } from './gitops/containerAuditor.js';
 import {
+  MaintenanceModeVerifier,
+  renderMaintenanceReport,
+} from './resilience/maintenanceModeVerifier.js';
+import {
   renderProvenanceReport,
   verifySlsaProvenance,
   type SlsaLevel,
@@ -347,6 +351,12 @@ USAGE
                                          2 on fetch/git errors)
   stellar-toml-lint audit-tls --domain <domain> [--format text|json]
                                          Audit SSL/TLS renewal and OCSP stapling health
+  stellar-toml-lint audit-maintenance --domain <domain> [--endpoint <url>]...
+                                         [--status-page <url>] [--timeout <ms>]
+                                         [--cors-origin <origin>] [--json]
+                                         Verify SEP maintenance HTTP 503,
+                                         Retry-After, CORS, no-store and
+                                         stellar.toml availability
   stellar-toml-lint audit-key-separation --domain <domain> [--horizon <url>]
                                          [--format text|json]
                                          Map every public key in the file to its roles
@@ -1182,6 +1192,76 @@ async function auditWasmSimd(args: string[]): Promise<number> {
     const report = auditWasmBinary(bytes, { file });
     process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : renderSimdReport(report));
     return report.findings.some((finding) => finding.severity === 'error') ? 1 : 0;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+const AUDIT_MAINTENANCE_USAGE = `stellar-toml-lint audit-maintenance --domain <domain> [options]
+
+Verify anchor maintenance-mode responses: HTTP 503, RFC 9110 Retry-After,
+Cache-Control: no-store, preserved CORS headers, structured JSON body and
+continued /.well-known/stellar.toml availability.
+
+OPTIONS
+      --domain <domain>      Anchor domain or base URL (required)
+      --endpoint <url>       Maintenance endpoint to probe (repeatable)
+      --status-page <url>    Status page URL to check
+      --timeout <ms>         Per-request timeout in milliseconds (default: 5000)
+      --cors-origin <origin> Expected Access-Control-Allow-Origin value
+      --json                 Print the structured report as JSON
+`;
+
+/** `stellar-toml-lint audit-maintenance --domain <domain>` */
+async function auditMaintenanceCommand(args: string[]): Promise<number> {
+  let domain: string | undefined;
+  const endpoints: string[] = [];
+  let statusPageUrl: string | undefined;
+  let timeoutMs: number | undefined;
+  let corsOrigin: string | undefined;
+  let json = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '-h' || arg === '--help') {
+      process.stdout.write(AUDIT_MAINTENANCE_USAGE);
+      return 0;
+    } else if (arg === '--domain') domain = requireValue(args, ++i, arg);
+    else if (arg === '--endpoint') endpoints.push(requireValue(args, ++i, arg));
+    else if (arg === '--status-page') statusPageUrl = requireValue(args, ++i, arg);
+    else if (arg === '--timeout') {
+      const value = Number(requireValue(args, ++i, arg));
+      if (!Number.isInteger(value) || value < 1) {
+        process.stderr.write('--timeout expects a positive integer number of milliseconds.\n');
+        return 2;
+      }
+      timeoutMs = value;
+    } else if (arg === '--cors-origin') corsOrigin = requireValue(args, ++i, arg);
+    else if (arg === '--json') json = true;
+    else {
+      process.stderr.write(`Unknown option ${arg} for audit-maintenance\n`);
+      return 2;
+    }
+  }
+
+  if (domain === undefined) {
+    process.stderr.write(AUDIT_MAINTENANCE_USAGE);
+    return 2;
+  }
+
+  try {
+    const verifier = new MaintenanceModeVerifier(fetch, {
+      ...(endpoints.length > 0 ? { endpoints } : {}),
+      ...(statusPageUrl !== undefined ? { statusPageUrl } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(corsOrigin !== undefined ? { corsOrigin } : {}),
+    });
+    const report = await verifier.verify(domain);
+    process.stdout.write(
+      json ? `${JSON.stringify(report, null, 2)}\n` : renderMaintenanceReport(report),
+    );
+    return report.ok ? 0 : 1;
   } catch (error) {
     process.stderr.write(`${message(error)}\n`);
     return 2;
@@ -2311,6 +2391,7 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'sync-directory') return syncDirectory(argv.slice(1));
   if (argv[0] === 'verify-archive-gpg') return verifyArchiveGpgCommand(argv.slice(1));
   if (argv[0] === 'audit-wasm-simd') return auditWasmSimd(argv.slice(1));
+  if (argv[0] === 'audit-maintenance') return auditMaintenanceCommand(argv.slice(1));
   if (argv[0] === 'profile-wasm-heap') return runHeapProfileCommand(argv.slice(1));
   if (argv[0] === 'migrate') return migrateCommand(argv.slice(1), shouldUseColor());
   if (argv[0] === 'verify-metrics') return verifyMetricsCommand(argv.slice(1));
