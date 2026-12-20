@@ -320,6 +320,7 @@ import {
   ReproducibleBuildVerifier,
   renderReproducibleReport,
 } from './supply-chain/reproducibleBuildVerifier.js';
+import {
   MaintenanceModeVerifier,
   renderMaintenanceReport,
 } from './resilience/maintenanceModeVerifier.js';
@@ -1866,24 +1867,6 @@ async function auditWasmSimd(args: string[]): Promise<number> {
     return 2;
   }
 }
-const VERIFY_REPRODUCIBLE_USAGE = `stellar-toml-lint verify-reproducible --local <dir> [options]
-
-Compare a local build directory against a reference SHA-256 manifest or an npm
-.tgz tarball. Paths and line endings are normalised; extra, missing and modified
-files plus embedded timestamps, absolute paths and volatile source maps fail.
-
-OPTIONS
-      --local <dir>          Local build directory, e.g. dist (required)
-      --manifest <file>      Reference SHA-256 manifest JSON
-      --tarball <file.tgz>   Reference gzipped npm tarball (alternative to manifest)
-      --json                 Print the structured report as JSON
-`;
-
-/** `stellar-toml-lint verify-reproducible --local <dir> --manifest <manifest.json>` */
-async function verifyReproducibleCommand(args: string[]): Promise<number> {
-  let localDir: string | undefined;
-  let manifestPath: string | undefined;
-  let tarballPath: string | undefined;
 const AUDIT_MAINTENANCE_USAGE = `stellar-toml-lint audit-maintenance --domain <domain> [options]
 
 Verify anchor maintenance-mode responses: HTTP 503, RFC 9110 Retry-After,
@@ -1906,20 +1889,11 @@ async function auditMaintenanceCommand(args: string[]): Promise<number> {
   let statusPageUrl: string | undefined;
   let timeoutMs: number | undefined;
   let corsOrigin: string | undefined;
-
   let json = false;
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] as string;
     if (arg === '-h' || arg === '--help') {
-      process.stdout.write(VERIFY_REPRODUCIBLE_USAGE);
-      return 0;
-    } else if (arg === '--local') localDir = requireValue(args, ++i, arg);
-    else if (arg === '--manifest') manifestPath = requireValue(args, ++i, arg);
-    else if (arg === '--tarball') tarballPath = requireValue(args, ++i, arg);
-    else if (arg === '--json') json = true;
-    else {
-      process.stderr.write(`Unknown option ${arg} for verify-reproducible\n`);
       process.stdout.write(AUDIT_MAINTENANCE_USAGE);
       return 0;
     } else if (arg === '--domain') domain = requireValue(args, ++i, arg);
@@ -1936,16 +1910,73 @@ async function auditMaintenanceCommand(args: string[]): Promise<number> {
     else if (arg === '--json') json = true;
     else {
       process.stderr.write(`Unknown option ${arg} for audit-maintenance\n`);
-
       return 2;
     }
   }
-  if (localDir === undefined || (manifestPath === undefined && tarballPath === undefined)) {
-    process.stderr.write(VERIFY_REPRODUCIBLE_USAGE);
+
   if (domain === undefined) {
     process.stderr.write(AUDIT_MAINTENANCE_USAGE);
     return 2;
   }
+
+  try {
+    const verifier = new MaintenanceModeVerifier(fetch, {
+      ...(endpoints.length > 0 ? { endpoints } : {}),
+      ...(statusPageUrl !== undefined ? { statusPageUrl } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(corsOrigin !== undefined ? { corsOrigin } : {}),
+    });
+    const report = await verifier.verify(domain);
+    process.stdout.write(
+      json ? `${JSON.stringify(report, null, 2)}\n` : renderMaintenanceReport(report),
+    );
+    return report.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+const VERIFY_REPRODUCIBLE_USAGE = `stellar-toml-lint verify-reproducible --local <dir> [options]
+
+Compare a local build directory against a reference SHA-256 manifest or an npm
+.tgz tarball. Paths and line endings are normalised; extra, missing and modified
+files plus embedded timestamps, absolute paths and volatile source maps fail.
+
+OPTIONS
+      --local <dir>          Local build directory, e.g. dist (required)
+      --manifest <file>      Reference SHA-256 manifest JSON
+      --tarball <file.tgz>   Reference gzipped npm tarball (alternative to manifest)
+      --json                 Print the structured report as JSON
+`;
+
+/** `stellar-toml-lint verify-reproducible --local <dir> --manifest <manifest.json>` */
+async function verifyReproducibleCommand(args: string[]): Promise<number> {
+  let localDir: string | undefined;
+  let manifestPath: string | undefined;
+  let tarballPath: string | undefined;
+  let json = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '-h' || arg === '--help') {
+      process.stdout.write(VERIFY_REPRODUCIBLE_USAGE);
+      return 0;
+    } else if (arg === '--local') localDir = requireValue(args, ++i, arg);
+    else if (arg === '--manifest') manifestPath = requireValue(args, ++i, arg);
+    else if (arg === '--tarball') tarballPath = requireValue(args, ++i, arg);
+    else if (arg === '--json') json = true;
+    else {
+      process.stderr.write(`Unknown option ${arg} for verify-reproducible\n`);
+      return 2;
+    }
+  }
+
+  if (localDir === undefined || (manifestPath === undefined && tarballPath === undefined)) {
+    process.stderr.write(VERIFY_REPRODUCIBLE_USAGE);
+    return 2;
+  }
+
   try {
     const options: {
       localDir: string;
@@ -1961,15 +1992,6 @@ async function auditMaintenanceCommand(args: string[]): Promise<number> {
     const report = await verifier.verify();
     process.stdout.write(
       json ? `${JSON.stringify(report, null, 2)}\n` : renderReproducibleReport(report),
-    const verifier = new MaintenanceModeVerifier(fetch, {
-      ...(endpoints.length > 0 ? { endpoints } : {}),
-      ...(statusPageUrl !== undefined ? { statusPageUrl } : {}),
-      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-      ...(corsOrigin !== undefined ? { corsOrigin } : {}),
-    });
-    const report = await verifier.verify(domain);
-    process.stdout.write(
-      json ? `${JSON.stringify(report, null, 2)}\n` : renderMaintenanceReport(report),
     );
     return report.ok ? 0 : 1;
   } catch (error) {
@@ -5002,12 +5024,12 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'verify-browser-bundle') return verifyBrowserBundleCommand(argv.slice(1));
   if (argv[0] === 'sync-directory') return syncDirectory(argv.slice(1));
   if (argv[0] === 'verify-archive-gpg') return verifyArchiveGpgCommand(argv.slice(1));
-  if (argv[0] === 'verify-reproducible') return verifyReproducibleCommand(argv.slice(1));
   if (argv[0] === 'audit-quorum') return auditQuorumCommand(argv.slice(1));
   if (argv[0] === 'verify-archive-lag') return verifyArchiveLagCommand(argv.slice(1));
   if (argv[0] === 'score-diversity') return scoreDiversityCommand(argv.slice(1));
   if (argv[0] === 'trace-scp') return traceScpCommand(argv.slice(1));
   if (argv[0] === 'audit-wasm-simd') return auditWasmSimd(argv.slice(1));
+  if (argv[0] === 'verify-reproducible') return verifyReproducibleCommand(argv.slice(1));
   if (argv[0] === 'audit-maintenance') return auditMaintenanceCommand(argv.slice(1));
   if (argv[0] === 'audit-bun-compat') return auditBunCompatCommand(argv.slice(1));
   if (argv[0] === 'forensics') return forensicsCommand(argv.slice(1));

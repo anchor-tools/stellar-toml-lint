@@ -1786,28 +1786,6 @@ export type {
   HeartbeatReport,
   HeartbeatWatchdogOptions,
 } from './overlay/heartbeatWatchdog.js';
-// Reproducible Build & Tarball Parity Verifier (Issue #779)
-export {
-  ReproducibleBuildVerifier,
-  digestArtifactContent,
-  manifestFromTarball,
-  normalizeArtifactPath,
-  normalizeLineEndings,
-  parseReferenceManifest,
-  renderReproducibleReport,
-  verifyReproducibleBuild,
-} from './supply-chain/reproducibleBuildVerifier.js';
-export type {
-  ManifestFileEntry,
-  ReferenceManifest,
-  ReproducibleBuildOptions,
-  ReproducibleBuildReport,
-  ReproducibleFileResult,
-  ReproducibleFileStatus,
-  ReproducibleFinding,
-  ReproducibleFindingCode,
-  ReproducibleFindingSeverity,
-} from './supply-chain/reproducibleBuildVerifier.js';
 // Scheduled Maintenance-Mode Verifier (Issue #775)
 export {
   MaintenanceModeVerifier,
@@ -1827,7 +1805,6 @@ export type {
   StatusPageCheck,
   WellKnownCheck,
 } from './resilience/maintenanceModeVerifier.js';
-
 export {
   Tier1QuorumAlignmentVerifier,
   parseQuorumConfig,
@@ -2297,3 +2274,26 @@ export type {
   Iso20022Result,
   Iso20022Mapping,
 } from './compliance/iso20022Verifier.js';
+
+// Reproducible Build & Tarball Parity Verifier (Issue #779)
+export {
+  ReproducibleBuildVerifier,
+  digestArtifactContent,
+  manifestFromTarball,
+  normalizeArtifactPath,
+  normalizeLineEndings,
+  parseReferenceManifest,
+  renderReproducibleReport,
+  verifyReproducibleBuild,
+} from './supply-chain/reproducibleBuildVerifier.js';
+export type {
+  ManifestFileEntry,
+  ReferenceManifest,
+  ReproducibleBuildOptions,
+  ReproducibleBuildReport,
+  ReproducibleFileResult,
+  ReproducibleFileStatus,
+  ReproducibleFinding,
+  ReproducibleFindingCode,
+  ReproducibleFindingSeverity,
+} from './supply-chain/reproducibleBuildVerifier.js';
