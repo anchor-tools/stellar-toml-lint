@@ -11,6 +11,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `Sep29MemoRequiredVerifier` and `verify-sep29` command: checks that the accounts in
+  `stellar.toml` set the SEP-29 `config.memo_required` data entry to exactly `"1"`, exempts muxed
+  accounts, cross-checks assets that SEP-6/SEP-24 `/info` lets users withdraw, and prints the
+  `ManageData` operation that fixes each finding (#703).
 - `Sep5DerivationVerifier` and `verify-sep5` command: pure TypeScript BIP-39 PBKDF2-SHA512 seed
   expansion with NFKD normalization and SLIP-0010 Ed25519 hardened derivation, strict
   `m/44'/148'/i'` hardened-only path validation, all five official SEP-5 test vectors, and CLI

@@ -387,6 +387,19 @@ calls through Soroban RPC (`--rpc-url <url>`, or `--fixture <file>` with `wasmBa
 for an offline run) and flags stale, future, misaligned, zero or negative prices, non-monotonic
 history, and TWAPs outside the record range. Exit code `1` on any error.
 
+`verify-sep29 --domain <domain>` reads every account the domain's `stellar.toml` declares
+(`ACCOUNTS` and each currency `issuer`) from Horizon and checks its SEP-29
+`config.memo_required` data entry. Only the single character `1` (base64 `MQ==`) counts:
+`"true"`, `"yes"` or `"1"` with whitespace is an error, because wallets ignore it. Muxed
+(`M...`) accounts are exempt. For each asset whose SEP-6 or SEP-24 `/info` enables withdrawals,
+at least one declared account for it must set the flag. Every finding says which `ManageData`
+operation fixes it. `--mock-fixtures <dir>` runs it offline against recorded responses, and
+`--no-info` skips the `/info` cross-check.
+
+```bash
+stellar-toml-lint verify-sep29 --domain anchor.example.com
+```
+
 The remaining commands in this section read local JSON or WASM files only; they never contact the network.
 
 ```bash

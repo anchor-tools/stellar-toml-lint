@@ -917,6 +917,27 @@ export {
 } from './protocols/sep30Verifier.js';
 export type { Sep30Options, Sep30Result } from './protocols/sep30Verifier.js';
 export {
+  MEMO_REQUIRED_KEY,
+  MEMO_REQUIRED_VALUE_BASE64,
+  Sep29MemoRequiredVerifier,
+  classifyMemoRequired,
+  declaredSep29Accounts,
+  manageDataRemediation,
+  renderSep29Report,
+  sep29RuleIds,
+  sep29Rules,
+  verifySep29Domain,
+  verifySep29MemoRequired,
+  withdrawableAssets,
+} from './protocols/sep29Verifier.js';
+export type {
+  Sep29AccountReport,
+  Sep29AccountStatus,
+  Sep29Options,
+  Sep29Result,
+  Sep29WithdrawAsset,
+} from './protocols/sep29Verifier.js';
+export {
   BIP39_ROUNDS,
   BIP39_SEED_BYTES,
   MAX_HARDENED_INDEX,
