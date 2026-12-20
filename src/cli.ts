@@ -41,7 +41,7 @@ import {
   renderFeeVersionMarkdown,
 } from './horizon/rpcFeeVersionTester.js';
 import { AUDIT_COMMANDS, runAuditCommand } from './horizon/auditCommands.js';
-import { assertKnownRule, loadConfig } from './config.js';
+import { assertKnownRule, loadConfig, parseConfig } from './config.js';
 import {
   IncrementalLintCache,
   computeContentHash,
@@ -52,6 +52,11 @@ import {
   DEFAULT_CACHE_STRATEGY,
   type CacheStrategy,
 } from './cli/lintCache.js';
+import {
+  MonorepoWorkspaceDiscovery,
+  formatWorkspaceSummaryTable,
+  type WorkspaceDiscoveryResult,
+} from './cli/workspaceDiscovery.js';
 import { loadPluginRules } from './engine/ruleLoader.js';
 import { lint, lintDomain, finalize, followTomlPointers } from './lint.js';
 import { checkNetworkAccounts } from './network-checks.js';
@@ -467,6 +472,8 @@ interface Cli {
   cacheStrategy?: CacheStrategy;
   noCache?: boolean;
   verbose?: boolean;
+  workspaces?: boolean;
+  workspace?: string;
   showHelp: boolean;
   rules: RuleOverrides;
   rulesDir: string[];
@@ -823,6 +830,11 @@ OPTIONS
       --no-cache          Disable the lint cache entirely (also bypassed for
                           --domain and --check-network)
       --verbose           Report cache hit/miss counts on stderr
+      --workspaces        Auto-discover workspace packages from pnpm-workspace.yaml,
+                          package.json workspaces, or Cargo.toml [workspace],
+                          lint every stellar.toml / *.stellar.toml in parallel,
+                          and print a per-package summary table
+      --workspace <name>  Limit --workspaces to packages matching name or path
       --show-help-urls    Print the spec link for each finding
       --no-suggestions    Hide diagnostic suggestions in the output
       --health-check      Ping declared endpoint URLs to ensure they are live
@@ -4938,6 +4950,13 @@ async function main(argv: string[]): Promise<number> {
     return 2;
   }
 
+  if (cli.workspaces && cli.fixInteractive) {
+    process.stderr.write(
+      '--fix-interactive cannot be combined with --workspaces; use --fix for batch fixes.\n\nRun with --help for usage.\n',
+    );
+    return 2;
+  }
+
   if (cli.runSandboxedPlugin !== undefined) {
     return runSandboxedPlugin(cli.runSandboxedPlugin, cli.sandboxFuel);
   }
@@ -5054,6 +5073,7 @@ async function main(argv: string[]): Promise<number> {
     // Project defaults from .stellartomlrc.json, overridden by any CLI flag.
     let strict = cli.strict;
     let maxWarnings = cli.maxWarnings;
+    let workspaceDiscovery: WorkspaceDiscoveryResult | undefined;
 
     let harRecorder: HarReplayEngine | undefined;
     try {
@@ -5109,6 +5129,76 @@ async function main(argv: string[]): Promise<number> {
             result: auditor.audit(source, { strict: cli.strict, rules: cli.rules }),
           });
         }
+      } else if (cli.workspaces) {
+        const startDir =
+          cli.paths[0] !== undefined && cli.paths[0] !== '-'
+            ? resolve(cli.paths[0])
+            : process.cwd();
+        const discovery = new MonorepoWorkspaceDiscovery({
+          root: startDir,
+          ...(cli.workspace === undefined ? {} : { filter: cli.workspace }),
+        });
+        workspaceDiscovery = await discovery.discover();
+        if (workspaceDiscovery.manifestType === 'none') {
+          throw new Error(
+            `No workspace manifest found in ${workspaceDiscovery.root} or its parents. Expected pnpm-workspace.yaml, package.json workspaces, or Cargo.toml [workspace].`,
+          );
+        }
+        if (cli.workspace !== undefined && workspaceDiscovery.packages.length === 0) {
+          throw new Error(`No workspace matched "${cli.workspace}" in ${workspaceDiscovery.root}.`);
+        }
+
+        const work: { file: string; config: ReturnType<typeof parseConfig> }[] = [];
+        const coveredFiles = new Set<string>();
+        for (const pkg of workspaceDiscovery.packages) {
+          const config = parseConfig(
+            join(pkg.path, '.stellartomlrc.json'),
+            JSON.stringify(pkg.config ?? {}),
+            pluginRuleIds,
+          );
+          strict = strict || config.strict;
+          maxWarnings ??= config.maxWarnings;
+          for (const file of pkg.tomlFiles) {
+            coveredFiles.add(resolve(file));
+            work.push({ file, config });
+          }
+        }
+
+        const rootFiles = workspaceDiscovery.allTomlFiles.filter(
+          (file) => !coveredFiles.has(resolve(file)),
+        );
+        if (rootFiles.length > 0) {
+          const config = await loadConfig(workspaceDiscovery.root, pluginRuleIds);
+          strict = strict || config.strict;
+          maxWarnings ??= config.maxWarnings;
+          for (const file of rootFiles) work.push({ file, config });
+        }
+
+        const workspaceResults = await Promise.all(
+          work.map(async ({ file, config }) => {
+            const fileStrict = cli.strict || config.strict;
+            const rules = { ...config.rules, ...cli.rules };
+            const lintOptions = {
+              strict: fileStrict,
+              rules,
+              checkNetwork: cli.checkNetwork,
+              ...(cli.domain === undefined ? {} : { domain: cli.domain }),
+              ...pluginOptions,
+            };
+            let source = await readFile(file, 'utf8');
+            let fileResult = lint(source, lintOptions);
+            if (cli.fix) {
+              const fixed = applyFixes(source, fileResult.diagnostics);
+              if (fixed !== source) {
+                await writeFile(file, fixed, 'utf8');
+                source = fixed;
+                fileResult = lint(source, lintOptions);
+              }
+            }
+            return { name: file, result: fileResult, source };
+          }),
+        );
+        results.push(...workspaceResults);
       } else if (cli.domain && cli.paths.length === 0) {
         const config = await loadConfig(process.cwd(), pluginRuleIds);
         strict = strict || config.strict;
@@ -5724,12 +5814,16 @@ async function main(argv: string[]): Promise<number> {
       // set pass?" without anyone counting per-file blocks. Only the text
       // reporter gets it: appending prose to JSON, SARIF, or XML would break the
       // parsers those formats exist for.
-      if (results.length > 1 && cli.format === 'text') {
+      if (results.length > 1 && cli.format === 'text' && workspaceDiscovery === undefined) {
         if (cli.accessible) {
           process.stdout.write(formatAccessibleSummary(results));
         } else {
           process.stdout.write(formatSummary(results, { color }));
         }
+      }
+
+      if (workspaceDiscovery !== undefined && cli.format === 'text') {
+        process.stdout.write(`${formatWorkspaceSummaryTable(workspaceDiscovery)}\n`);
       }
     }
 
@@ -6244,6 +6338,15 @@ function parseArgs(argv: string[], accessible: boolean): Cli | 'handled' {
 
       case '--verbose':
         cli.verbose = true;
+        break;
+
+      case '--workspaces':
+        cli.workspaces = true;
+        break;
+
+      case '--workspace':
+        cli.workspaces = true;
+        cli.workspace = requireValue(argv, ++i, arg);
         break;
 
       case '-w':
