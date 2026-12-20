@@ -93,6 +93,11 @@ import {
   formatText,
   formatUnixErrorformat,
 } from './reporters.js';
+import {
+  formatAccessible,
+  formatAccessibleBrief,
+  formatAccessibleSummary,
+} from './reporters/accessible.js';
 import { applyFixes } from './fix.js';
 import { RuleExplainer } from './cli/ruleExplainer.js';
 import {
@@ -441,6 +446,8 @@ interface Cli {
   watch?: boolean;
   color?: boolean;
   quiet: boolean;
+  accessible: boolean;
+  accessibleBrief?: boolean;
   showHelp: boolean;
   rules: RuleOverrides;
   rulesDir: string[];
@@ -779,6 +786,10 @@ OPTIONS
                           vendor section. Also read from "knownKeys" in
                           .stellartomlrc.json.
   -q, --quiet             Report errors only
+      --accessible        Screen-reader friendly output: plain prose with no
+                          box-drawing characters, emoji, or colour-only
+                          severity cues. On when ACCESSIBLE=1 is set
+      --accessible-brief  --accessible without suggestion or spec lines
       --show-help-urls    Print the spec link for each finding
       --no-suggestions    Hide diagnostic suggestions in the output
       --health-check      Ping declared endpoint URLs to ensure they are live
@@ -4879,7 +4890,7 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'export-schema') return exportSchemaCommand(argv.slice(1));
   let cli: Cli;
   try {
-    const parsed = parseArgs(argv);
+    const parsed = parseArgs(argv, parseAccessibleFlag().enabled);
     if (parsed === 'handled') return 0;
     cli = parsed;
   } catch (error) {
@@ -5517,7 +5528,11 @@ async function main(argv: string[]): Promise<number> {
       // reporter gets it: appending prose to JSON, SARIF, or XML would break the
       // parsers those formats exist for.
       if (results.length > 1 && cli.format === 'text') {
-        process.stdout.write(formatSummary(results, { color }));
+        if (cli.accessible) {
+          process.stdout.write(formatAccessibleSummary(results));
+        } else {
+          process.stdout.write(formatSummary(results, { color }));
+        }
       }
     }
 
@@ -5775,6 +5790,11 @@ function render(
       });
     }
     case 'text':
+      if (cli.accessible) {
+        return cli.accessibleBrief
+          ? formatAccessibleBrief(result, name)
+          : formatAccessible(result, name);
+      }
       return formatText(result, {
         filename: name,
         color,
@@ -5814,13 +5834,14 @@ function usesPluginSources(argv: string[]): boolean {
   return argv.includes('--rules-dir') || argv.includes('--plugin');
 }
 
-function parseArgs(argv: string[]): Cli | 'handled' {
+function parseArgs(argv: string[], accessible: boolean): Cli | 'handled' {
   const cli: Cli = {
     paths: [],
     format: 'text',
     strict: false,
     quiet: false,
     showHelp: false,
+    accessible,
     rules: {},
     rulesDir: [],
     plugins: [],
@@ -6011,6 +6032,15 @@ function parseArgs(argv: string[]): Cli | 'handled' {
       case '-i':
       case '--interactive':
         cli.interactive = true;
+        break;
+
+      case '--accessible':
+        cli.accessible = true;
+        break;
+
+      case '--accessible-brief':
+        cli.accessible = true;
+        cli.accessibleBrief = true;
         break;
 
       case '--no-suggestions':
@@ -7238,6 +7268,23 @@ async function runVerifyLedgerChain(argv: string[]): Promise<number> {
     process.stdout.write(`${lines.join('\n')}\n`);
   }
   return report.ok ? 0 : 1;
+}
+
+interface AccessibleSetting {
+  enabled: boolean;
+}
+
+/**
+ * ACCESSIBLE=1 turns the mode on without the flag, so a screen reader can set
+ * it once in its own environment. The flag is never disabled: NO_COLOR does
+ * not turn accessibility off, because the text words carry the severity.
+ */
+function parseAccessibleFlag(): AccessibleSetting {
+  const enabled =
+    process.env.ACCESSIBLE === '1' ||
+    process.env.ACCESSIBLE === 'true' ||
+    process.env.ACCESSIBLE === 'yes';
+  return { enabled };
 }
 
 function requireValue(argv: string[], index: number, flag: string): string {
