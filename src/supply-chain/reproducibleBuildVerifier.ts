@@ -214,7 +214,7 @@ export function manifestFromTarball(tarball: Uint8Array): ReferenceManifest {
   try {
     buffer = new Uint8Array(gunzipSync(tarball));
   } catch (error) {
-    throw new Error(`Tarball is not valid gzip data: ${errorMessage(error)}`);
+    throw new Error(`Tarball is not valid gzip data: ${errorMessage(error)}`, { cause: error });
   }
   const entries = new Map<string, string>();
   let offset = 0;

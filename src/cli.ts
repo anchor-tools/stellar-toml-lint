@@ -1920,24 +1920,6 @@ async function verifyReproducibleCommand(args: string[]): Promise<number> {
   }
 }
 
-const VERIFY_PROVENANCE_USAGE = `stellar-toml-lint verify-provenance --artifact <file> --provenance <file> [options]
-
-Verify an in-toto / Sigstore provenance document against an artifact and grade
-its SLSA build level.
-
-OPTIONS
-      --artifact <file>              Artifact the attestation describes (required)
-      --provenance <file>            DSSE envelope, Sigstore bundle, or *.intoto.jsonl (required)
-      --expected-builder <id>        Require this builder identity
-      --expected-repository <repo>   Require this source repository
-      --expected-commit <sha>        Require this source commit
-      --expected-trigger <event>     Require this workflow trigger (push, release, …)
-      --trusted-key <pem|file>       Public key allowed to sign provenance (repeatable)
-      --trusted-certificate <sha256> Allowed signing certificate fingerprint (repeatable)
-      --trusted-root <pem|file>      Root CA the bundle chain must terminate in (repeatable)
-      --require-level <0|1|2|3>      Minimum SLSA level (default 1)
-      --json                         Print the structured report as JSON
-`;
 const BUN_AUDIT_EXTENSIONS = ['.ts', '.mts', '.js', '.mjs'];
 
 /** Source files under `dir`, skipping declarations, tests and dependencies. */
