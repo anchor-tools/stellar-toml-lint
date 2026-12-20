@@ -1,0 +1,74 @@
+name: Language bindings
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'bindings/**'
+      - 'src/types.ts'
+      - 'src/runtime/**'
+      - '.github/workflows/bindings.yml'
+  pull_request:
+    paths:
+      - 'bindings/**'
+      - 'src/types.ts'
+      - 'src/runtime/**'
+      - '.github/workflows/bindings.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.13']
+    defaults:
+      run:
+        working-directory: bindings/python
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e '.[test]'
+      - run: pytest
+
+  go:
+    name: Go (zero CGO)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bindings/go
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: bindings/go/go.mod
+          cache-dependency-path: bindings/go/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - run: go vet ./...
+      - run: go test ./...
+
+  rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bindings/rust
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --check
+      - name: Types only
+        run: cargo test --no-default-features
+      - name: With the Wasmtime host
+        run: cargo test

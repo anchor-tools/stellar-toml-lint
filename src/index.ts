@@ -10,6 +10,107 @@
  * ```
  */
 export { lint, lintDomain } from './lint.js';
+export { DataResidencyAuditor } from './compliance/dataResidencyAuditor.js';
+export type {
+  DataResidencyOptions,
+  DataGovernanceMatrix,
+} from './compliance/dataResidencyAuditor.js';
+export {
+  MerkleSumLiabilityEngine,
+  MAX_LIABILITY_SUM,
+  horizonSupplyStroops,
+} from './compliance/merkleSumEngine.js';
+export type {
+  LiabilityLeaf,
+  MerkleSumNode,
+  SignedLiabilityRoot,
+  LiabilityReceipt,
+  LiabilityReserveTotal,
+  LiabilityVerificationOptions,
+  LiabilityVerification,
+} from './compliance/merkleSumEngine.js';
+export {
+  RedemptionSlaCalendarValidator,
+  railHolidays,
+} from './compliance/redemptionCalendarValidator.js';
+export type {
+  RedemptionSchedule,
+  RedemptionCalendarReport,
+  SettlementRail,
+} from './compliance/redemptionCalendarValidator.js';
+export {
+  SanctionsRefreshCadenceChecker,
+  SANCTIONS_WATCHLISTS,
+} from './compliance/sanctionsCadenceChecker.js';
+export type {
+  SanctionsCadenceOptions,
+  SanctionsAttestation,
+  SanctionsWatchlist,
+} from './compliance/sanctionsCadenceChecker.js';
+export { parseIsoDuration } from './compliance/common.js';
+export type { ComplianceFinding, IsoDuration } from './compliance/common.js';
+export {
+  ISO3166_ALPHA2_TO_ALPHA3,
+  ISO3166_ALPHA3_TO_ALPHA2,
+  DEPRECATED_COUNTRY_CODES,
+  FATF_BLACK_LIST,
+  FATF_GREY_LIST,
+  isValidAlpha2,
+  isValidAlpha3,
+  alpha2ToAlpha3,
+  alpha3ToAlpha2,
+  normalizeCountryCode,
+} from './compliance/iso3166Data.js';
+export type { CountryCodeFormat, NormalizedCountryCode } from './compliance/iso3166Data.js';
+export { JurisdictionPolicyValidator } from './compliance/jurisdictionValidator.js';
+export type {
+  JurisdictionValidatorOptions,
+  NormalizedJurisdictionLists,
+  JurisdictionValidationReport,
+} from './compliance/jurisdictionValidator.js';
+export {
+  FeeBoundaryAnalyzer,
+  STROOP_DECIMALS,
+  STROOPS_PER_UNIT,
+  parseExactDecimal,
+  exactToStroops,
+  formatStroops,
+} from './compliance/feeBoundaryAnalyzer.js';
+export type {
+  ExactDecimal,
+  FeeBoundaryFinding,
+  AssetFeeAudit,
+  FeeBoundaryReport,
+} from './compliance/feeBoundaryAnalyzer.js';
+export { IbanBicValidator, IBAN_COUNTRY_SPECS, ibanMod97 } from './compliance/ibanBicValidator.js';
+export type {
+  IbanCountrySpec,
+  IbanValidationResult,
+  BicValidationResult,
+  SchemaAuditResult,
+} from './compliance/ibanBicValidator.js';
+export {
+  TaxReconciliationValidator,
+  LOT_METHODS,
+  ISO4217_CURRENCIES,
+  parseStrictUtcTimestamp,
+  isCanonicalStellarAsset,
+  parseReconciliationCsv,
+} from './compliance/taxReconciliationValidator.js';
+export type {
+  LotMethod,
+  TaxReconciliationOptions,
+  AssetReconciliationSummary,
+  UnmatchedDisposal,
+  TaxReconciliationReport,
+} from './compliance/taxReconciliationValidator.js';
+export {
+  K8sIngressCertManagerAuditor,
+  auditK8sManifests,
+  gitopsRules,
+} from './gitops/k8sIngressAuditor.js';
+export { parseYamlDocuments } from './gitops/yaml.js';
+export type { YamlDocument, YamlParseError, YamlParseResult } from './gitops/yaml.js';
 export { lspMain } from './lsp.js';
 export { allRules, ruleIds } from './rules/index.js';
 export { PRESETS, PRESET_NAMES, resolvePreset } from './presets.js';
@@ -23,8 +124,50 @@ export {
   formatHtml,
   formatCheckstyle,
   formatMarkdown,
+  formatSyslog,
+  formatJournald,
 } from './reporters.js';
 export type { TextReporterOptions } from './reporters.js';
+export {
+  DEFAULT_SD_ID,
+  DEFAULT_SYSLOG_APP_NAME,
+  DEFAULT_SYSLOG_MAX_BYTES,
+  StructuredSyslogSink,
+  diagnosticEvent,
+  escapeSdParam,
+  formatHeaderField,
+  formatJournaldRecord,
+  formatRfc5424,
+  formatSyslogTimestamp,
+  octetCountFrame,
+  resolveSyslogFacility,
+  resolveSyslogSeverity,
+  sanitizeControlCharacters,
+  socketCallbackPromise,
+  truncateUtf8,
+  validateSdId,
+  SYSLOG_FACILITIES,
+  SYSLOG_SEVERITY_CODES,
+} from './telemetry/syslogSink.js';
+export type {
+  DiagnosticContext,
+  JournaldFormatOptions,
+  StructuredSyslogSinkOptions,
+  SyslogEvent,
+  SyslogFacilityInput,
+  SyslogFacilityName,
+  SyslogFormatOptions,
+  SyslogSendResult,
+  SyslogSeverityInput,
+  SyslogSeverityName,
+  SyslogTcpSocket,
+  SyslogTcpSocketFactory,
+  SyslogTransportOptions,
+  SyslogTransportProtocol,
+  SyslogUdpSocket,
+  SyslogUdpSocketFactory,
+  Utf8Truncation,
+} from './telemetry/syslogSink.js';
 export { probeTls } from './tls.js';
 export type { TlsProbe } from './tls.js';
 export { createFixtureFetch, fixtureCandidates, MissingFixtureError } from './mock-fixtures.js';
@@ -326,6 +469,49 @@ export type {
   PagerDutyIncidentPayload,
 } from './gitops/incidentDispatcher.js';
 export {
+  CiMatrixWorkflowGenerator,
+  DEFAULT_PINNED_ACTIONS,
+  DEFAULT_WORKFLOW_PATH,
+  DEFAULT_FILE_PATTERN,
+  SCORECARD_MARKER,
+  validateWorkflow,
+} from './gitops/ciWorkflowGenerator.js';
+export type {
+  CiActionName,
+  CiMatrixWorkflowOptions,
+  PinnedAction,
+} from './gitops/ciWorkflowGenerator.js';
+export {
+  CI_ENVIRONMENTS,
+  CI_ENVIRONMENT_NAMES,
+  checkNetworkIsolation,
+  parseCiMatrix,
+  resolveCiEnvironment,
+} from './gitops/ciEnvironments.js';
+export type { CiEnvironmentName, CiEnvironmentProfile } from './gitops/ciEnvironments.js';
+export {
+  CI_REPORT_SCHEMA,
+  buildCiReport,
+  formatCiSarif,
+  isCiEnvironmentReport,
+  sarifCategory,
+  validateSarif,
+} from './gitops/ciSarif.js';
+export type { BuildCiReportInput, CiEnvironmentReport } from './gitops/ciSarif.js';
+export {
+  formatCiScorecard,
+  formatEnvironmentScorecard,
+  gradeFor,
+  scoreReport,
+} from './gitops/ciScorecard.js';
+export type { CiScorecardOptions } from './gitops/ciScorecard.js';
+export {
+  ASSET_CACHE_ENV,
+  createAssetCacheFetch,
+  isCacheableAssetUrl,
+} from './gitops/ciAssetCache.js';
+export type { AssetCacheOptions } from './gitops/ciAssetCache.js';
+export {
   ContainerSecurityAuditor,
   auditDockerfile,
   analyzeDockerignore,
@@ -424,6 +610,14 @@ export type {
   DriftType,
 } from './gitops/index.js';
 export type { LspCodeAction, LspRange, LspTextEdit, LspWorkspaceEdit } from './lsp/code-actions.js';
+export { createIvms101Rule, validateIvms101Payload } from './compliance/ivms101Validator.js';
+export {
+  createPrincipalsKeybaseRule,
+  lookupKeybaseHandle,
+  validateIdPhotoHash,
+} from './protocols/principalsKeybaseVerifier.js';
+export { createStrkeyValidatorRule, classifyStrkey } from './protocols/sep23StrkeyValidator.js';
+export { createSep39Rule } from './protocols/sep39Verifier.js';
 export {
   auditTomlAuthTree,
   simulateAuthTree,
@@ -443,6 +637,87 @@ export {
   UNAUTHORIZED_CROSS_CONTRACT_RULE,
   UNBOUNDED_AUTH_GRANT_RULE,
 } from './soroban/auth-tree-simulator.js';
+export {
+  AuthTreeSimulator,
+  renderAuthTreeDiagram,
+  renderAuthTreeReport,
+  authTreeCredentialRules,
+  authTreeRules,
+  authTreeRuleIds,
+  AUTH_CREDENTIAL_UNBOUND_RULE,
+  AUTH_NONCE_REUSED_RULE,
+  AUTH_SIGNATURE_MISSING_RULE,
+  AUTH_SIGNATURE_EXPIRED_RULE,
+  AUTH_EXPIRATION_UNBOUNDED_RULE,
+  DEFAULT_MAX_AUTH_LIFETIME_LEDGERS,
+} from './soroban/authTreeSimulator.js';
+export type {
+  AuthTreeOperation as AuthTreeEnvelopeOperation,
+  AuthTreeEnvelope,
+  AuthTreeSimulatorOptions,
+  AuthTreeSimulationReport,
+} from './soroban/authTreeSimulator.js';
+export {
+  analyzeWasmMemory,
+  renderMemoryHazardReport,
+  recursionCycles,
+  wasmMemoryRules,
+  wasmMemoryRuleIds,
+  WasmMemoryHazardAnalyzer,
+  DEFAULT_MAX_INITIAL_PAGES,
+  DEFAULT_MAX_STACK_SLOTS,
+  WASM_PAGE_BYTES as WASM_MEMORY_PAGE_BYTES,
+} from './soroban/wasmMemoryAnalyzer.js';
+export type {
+  MemoryHazardCode,
+  MemoryHazardFinding,
+  MemoryHazardOptions,
+  MemoryHazardReport,
+  MemoryLimitsReport,
+  FunctionHazardReport,
+  RecursionCycle,
+} from './soroban/wasmMemoryAnalyzer.js';
+export {
+  auditSignatureReplay,
+  renderSignatureReplayReport,
+  signatureReplayRules,
+  signatureReplayRuleIds,
+  SignatureReplayAuditor,
+  CRYPTO_VERIFIERS,
+  SIGNATURE_WITHOUT_NONCE_RULE,
+  SIGNATURE_WITHOUT_DOMAIN_RULE,
+  SIGNATURE_WITHOUT_EXPIRATION_RULE,
+} from './soroban/signatureReplayAuditor.js';
+export type {
+  SignatureReplayCode,
+  SignatureReplayFinding,
+  SignatureReplayOptions,
+  SignatureReplayReport,
+  SignatureVerificationRoutine,
+} from './soroban/signatureReplayAuditor.js';
+export {
+  parseWasmModule,
+  importedFunction,
+  importedFunctionNames,
+  functionByIndex,
+  printableStrings,
+  WasmModuleError,
+} from './soroban/wasmModule.js';
+export type {
+  WasmModule,
+  WasmFunction,
+  WasmFuncType,
+  WasmLimits,
+  WasmImport,
+  WasmExport,
+  WasmInstruction,
+  WasmCall,
+  WasmLoop,
+  WasmDataSegment,
+  WasmImportKind,
+  WasmExportKind,
+  WasmValueType,
+} from './soroban/wasmModule.js';
 export { WasiSandboxRunner, SANDBOX_SYSCALLS, WASI_ERRNO } from './wasm/wasiRunner.js';
 export type {
   SandboxFileSnapshot,
@@ -650,6 +925,101 @@ export {
 } from './protocols/sep30Verifier.js';
 export type { Sep30Options, Sep30Result } from './protocols/sep30Verifier.js';
 export {
+  BIP39_ROUNDS,
+  BIP39_SEED_BYTES,
+  MAX_HARDENED_INDEX,
+  SEP5_TEST_VECTORS,
+  Sep5DerivationVerifier,
+  STELLAR_COIN_TYPE,
+  deriveHardenedChild,
+  deriveMasterKey,
+  deriveSep5PrefixKey,
+  deriveSep5PublicKey,
+  mnemonicToSeed,
+  normalizeMnemonic,
+  normalizePassphrase,
+  parseSep5Path,
+  renderSep5Report,
+  verifySep5,
+} from './protocols/sep5Verifier.js';
+export type {
+  Sep5SelfTestReport,
+  Sep5TestVector,
+  Sep5VerificationResult,
+  Sep5Node,
+  VectorCheck,
+} from './protocols/sep5Verifier.js';
+export {
+  SEP40_ASSET_UNION,
+  SEP40_PRICE_DATA_STRUCT,
+  SEP40_REQUIRED_FUNCTIONS,
+  SEP40_RULES,
+  Sep40OracleValidator,
+  SorobanSep40Client,
+  assetKey,
+  computeSeparatedTwap,
+  decodeSep40Asset,
+  decodeSep40ContractSpec,
+  decodeSep40PriceData,
+  encodeSep40Asset,
+  renderSep40Report,
+  validateSep40Feed,
+} from './protocols/sep40OracleValidator.js';
+export type {
+  Sep40Asset,
+  Sep40ContractSpec,
+  Sep40Diagnostic,
+  Sep40FeedSnapshot,
+  Sep40FunctionSpec,
+  Sep40PriceData,
+  Sep40StructSpec,
+  Sep40TwapResult,
+  Sep40Type,
+  Sep40UnionSpec,
+  Sep40ValidationReport,
+  Sep40VerifyOnChainOptions,
+} from './protocols/sep40OracleValidator.js';
+export {
+  DEFAULT_MIN_SAFETY_MARGIN_SECONDS,
+  HtlcSafetyVerifier,
+  MIN_PREIMAGE_BYTES,
+  checkPreimage,
+  decodeHashLockSigner,
+  encodeHashLockSigner,
+  renderHtlcReport,
+  sha256Preimage,
+  verifyHtlc,
+} from './classic/htlcSafetyVerifier.js';
+export type {
+  HtlcAccountSigner,
+  HtlcAccountSnapshot,
+  HtlcEnvelopeSummary,
+  HtlcFinding,
+  HtlcReport,
+  HtlcVerificationInput,
+} from './classic/htlcSafetyVerifier.js';
+export {
+  DEFAULT_BASE_RESERVE_XLM,
+  PreAuthTxAuditor,
+  auditPreAuthTxSigners,
+  classifyPreAuthEnvelope,
+  fetchAccountForPreAuthAudit,
+  parsePreAuthAccountSnapshot,
+  preAuthTxHash,
+  preAuthTxKeyForTransaction,
+  renderPreAuthReport,
+} from './classic/preAuthTxAuditor.js';
+export type {
+  PreAuthAccountSnapshot,
+  PreAuthAuditInput,
+  PreAuthAuditReport,
+  PreAuthCleanupStep,
+  PreAuthSignerInput,
+  PreAuthSignerReport,
+  PreAuthStatus,
+  PreSignedEnvelopeInput,
+} from './classic/preAuthTxAuditor.js';
+export {
   PromotionalPricingVerifier,
   collectPromoClaims,
   formatPercent,
@@ -788,6 +1158,188 @@ export type {
   EsgResult,
 } from './protocols/esgComplianceVerifier.js';
 export {
+  ChainlinkPorVerifier,
+  MAX_HEARTBEAT_SECONDS,
+  chainlinkPorRuleIds,
+  chainlinkPorRules,
+  collectPorFeeds,
+  decodeLatestRoundData,
+  verifyPorFeeds,
+} from './bridges/chainlinkPorVerifier.js';
+export type {
+  ChainlinkPorOptions,
+  ChainlinkPorResult,
+  PorFeed,
+  PorFeedReport,
+  PorRound,
+} from './bridges/chainlinkPorVerifier.js';
+export {
+  WORMHOLE_CHAINS,
+  WormholeVaaAuditor,
+  auditWormholeVaa,
+  decodeVaaInput,
+  parseGuardianSet,
+  parseVaa,
+  quorumFor,
+  renderVaaReport,
+  wormholeRuleIds,
+  wormholeRules,
+} from './bridges/wormholeVaaAuditor.js';
+export type {
+  GuardianSet,
+  ParsedVaa,
+  TokenTransfer,
+  VaaSignature,
+  WormholeAuditOptions,
+  WormholeAuditResult,
+} from './bridges/wormholeVaaAuditor.js';
+export {
+  DEFAULT_SOLANA_RPC,
+  SPL_TOKEN_PROGRAMS,
+  SolanaEscrowInvariantVerifier,
+  base58Decode,
+  isSolanaAddress,
+  solanaEscrowRuleIds,
+  solanaEscrowRules,
+  verifySolanaBridges,
+} from './bridges/solanaEscrowVerifier.js';
+export type {
+  SolanaBridge,
+  SolanaBridgeReport,
+  SolanaEscrowOptions,
+  SolanaEscrowResult,
+} from './bridges/solanaEscrowVerifier.js';
+export {
+  Erc4626VaultAuditor,
+  auditErc4626Vaults,
+  erc4626RuleIds,
+  erc4626Rules,
+  erc4626Selectors,
+} from './bridges/erc4626VaultAuditor.js';
+export type {
+  CurrencyNav,
+  Erc4626Options,
+  Erc4626Result,
+  VaultReport,
+} from './bridges/erc4626VaultAuditor.js';
+export { keccak256, publicKeyToAddress, recoverPublicKey } from './bridges/evmCrypto.js';
+export {
+  BridgeSettlementLatencyBenchmark,
+  benchmarkBridgeLatency,
+  blockToMillis,
+  bridgeLatencyRuleIds,
+  bridgeLatencyRules,
+  percentile,
+  renderLatencyReport,
+  toUtcMillis,
+} from './bridges/latencyBenchmark.js';
+export type {
+  BlockCheckpoint,
+  CorridorBenchmark,
+  CorridorRating,
+  LatencyOptions,
+  LatencyResult,
+} from './bridges/latencyBenchmark.js';
+export {
+  BridgeEventReplayDetector,
+  accountToBytes32,
+  auditBridgeReplays,
+  bridgeReplayRuleIds,
+  bridgeReplayRules,
+  normalizeBytes32,
+  parseLockEvent,
+} from './bridges/eventReplayDetector.js';
+export type { LockEvent, ReplayOptions, ReplayResult } from './bridges/eventReplayDetector.js';
+export {
+  BankAttestationVerifier,
+  bankAttestationRuleIds,
+  bankAttestationRules,
+  collectAttestations,
+  parsePdfDate,
+  readPdfMetadata,
+  verifyBankAttestations,
+} from './bridges/bankAttestationVerifier.js';
+export type {
+  AttestationEntry,
+  AttestationOptions,
+  AttestationResult,
+  PdfMetadata,
+} from './bridges/bankAttestationVerifier.js';
+export {
+  ProofOfBurnValidator,
+  auditBurnRedemptions,
+  classifyBurn,
+  isLockedAccount,
+  proofOfBurnRuleIds,
+  proofOfBurnRules,
+  renderBurnReport,
+} from './bridges/proofOfBurnValidator.js';
+export type {
+  BurnKind,
+  BurnOptions,
+  BurnResult,
+  LockedAccount,
+  RedemptionVerdict,
+} from './bridges/proofOfBurnValidator.js';
+export {
+  TlsCipherSecurityAuditor,
+  auditTlsCiphers,
+  hasForwardSecrecy,
+  isAeadCipher,
+  nodeTlsProbe,
+  renderCipherReport,
+  tlsCipherRuleIds,
+  tlsCipherRules,
+} from './security/tlsCipherAuditor.js';
+export type {
+  CipherGrade,
+  HandshakeProbe,
+  HandshakeResult as TlsHandshakeResult,
+  TlsCipherOptions,
+  TlsCipherReport,
+  TlsCipherResult,
+  TlsVersion,
+} from './security/tlsCipherAuditor.js';
+export {
+  HstsSecurityVerifier,
+  auditHsts,
+  collectHosts,
+  hstsRuleIds,
+  hstsRules,
+  parseHsts,
+  renderHstsBadges,
+} from './security/hstsVerifier.js';
+export type {
+  HstsHostResult,
+  HstsOptions,
+  HstsPolicy,
+  HstsResult,
+} from './security/hstsVerifier.js';
+export {
+  BridgeEmergencyPauseValidator,
+  auditEmergencyPause,
+  emergencyPauseRuleIds,
+  emergencyPauseRules,
+} from './bridges/emergencyPauseValidator.js';
+export type {
+  EmergencyPauseOptions,
+  EmergencyPauseResult,
+} from './bridges/emergencyPauseValidator.js';
+export {
+  BridgeQuorumAuditor,
+  auditBridgeQuorum,
+  bridgeQuorumRuleIds,
+  bridgeQuorumRules,
+  requiredThreshold,
+  rotationContinuity,
+} from './bridges/bridgeQuorumAuditor.js';
+export type {
+  BridgeQuorumOptions,
+  BridgeQuorumResult,
+  BridgeQuorumSummary,
+  StakingEvidence,
+} from './bridges/bridgeQuorumAuditor.js';
+export {
   CorsSecurityAuditor,
   REQUESTING_ORIGIN as CORS_REQUESTING_ORIGIN,
   UNLISTED_ORIGIN as CORS_UNLISTED_ORIGIN,
@@ -860,6 +1412,23 @@ export type {
   FramingDecision,
   FramingRole,
 } from './security/clickjackingAuditor.js';
+export {
+  SemanticTomlDiffer,
+  diffSemanticToml,
+  renderSemanticDiff,
+  renderSemanticDiffJson,
+} from './cst/semanticDiffer.js';
+export type {
+  DiffCategory,
+  DiffKind,
+  DiffLabels,
+  SemanticChange,
+  SemanticDiff,
+  SemanticDiffSide,
+  SemanticTomlDifferOptions,
+} from './cst/semanticDiffer.js';
+export { DocumentSymbolKind, getDocumentSymbols } from './lsp/document-symbols.js';
+export type { LspDocumentSymbol } from './lsp/document-symbols.js';
 export { LosslessCstFormatter } from './cst/cstFormatter.js';
 export type { FormatterOptions } from './cst/cstFormatter.js';
 export { ResilientIncrementalParser } from './cst/resilientParser.js';
@@ -907,6 +1476,46 @@ export type {
 export { PluginLoadError, loadPluginRules } from './engine/ruleLoader.js';
 export type { PluginSources } from './engine/ruleLoader.js';
 
+export { QuorumSetIntersectionAuditor } from './overlay/quorumIntersectionAuditor.js';
+export type {
+  QuorumSetDefinition,
+  ValidatorQuorumDefinition,
+  QuorumIntersectionResult,
+  FragmentationDetails,
+} from './overlay/quorumIntersectionAuditor.js';
+
+export { ScpBallotTracer, DEFAULT_STALL_TIMEOUT_MS } from './overlay/scpBallotTracer.js';
+export type {
+  ScpPhase,
+  ScpBallotInfo,
+  ScpStatementData,
+  ScpTraceEvent,
+  SlotConsensusTrace,
+  ConsensusStall,
+  ScpBallotTracerOptions,
+} from './overlay/scpBallotTracer.js';
+
+export {
+  ArchiveProgressionVerifier,
+  CHECKPOINT_FREQUENCY,
+  formatCheckpointLedgerHex,
+} from './overlay/archiveProgressionVerifier.js';
+export type {
+  StellarHistoryJson,
+  ArchiveProgressionStatus,
+  ArchiveProgressionReport,
+  ArchiveProgressionVerifierOptions,
+} from './overlay/archiveProgressionVerifier.js';
+
+export { GeographicDiversityScorer, parseHostPort } from './overlay/diversityScorer.js';
+export type {
+  ValidatorLocation,
+  DiversityMetrics,
+  GeographicDiversityReport,
+  GeoDnsResolver,
+  GeoLookupResolver,
+  GeographicDiversityScorerOptions,
+} from './overlay/diversityScorer.js';
 // DID & Verifiable Credentials (Issue #507)
 export { DidResolutionVerifier, decodeBase58, encodeBase58 } from './crypto/didVerifier.js';
 export type {
@@ -1034,6 +1643,53 @@ export type {
   OverlayTransport,
   HandshakeTesterOptions,
 } from './overlay/handshakeTester.js';
+export {
+  FloodPropagationVerifier,
+  TransactionQueueModel,
+  analyzeSubmissions,
+  analyzeExchanges,
+  simulateBurst,
+  buildBurst,
+  defaultBurstProfile,
+  parseBurstProfile,
+  parseCoreMetrics,
+  parseCoreInfo,
+  compareFeeRate,
+  tierForFeeRate,
+  renderFloodPolicyReport,
+  floodPropagationRules,
+  floodPropagationRuleIds,
+  FEE_TIERS,
+  FEE_TIER_MULTIPLIERS,
+  DEFAULT_QUEUE_SIZE_MULTIPLIER,
+  FLOOD_PRIORITY_INVERSION,
+  FLOOD_PREMATURE_DROP,
+  FLOOD_QUEUE_SATURATED,
+  FLOOD_QUEUE_PRESSURE,
+  FLOOD_TXSET_UNAVAILABLE,
+  FLOOD_DONT_HAVE_MISMATCH,
+  FLOOD_DUPLICATE_OVERHEAD,
+  FLOOD_STALE_PENDING,
+  FLOOD_MALFORMED_FRAME,
+  FLOOD_METRICS_UNAVAILABLE,
+} from './overlay/floodVerifier.js';
+export type {
+  FeeTier,
+  QueuedTransaction,
+  SubmissionEvent,
+  SubmissionStatus,
+  RejectReason,
+  BurstProfile,
+  QueueAnalysis,
+  TierOutcome,
+  FairnessViolation,
+  PropagationMetrics,
+  OverlayExchange,
+  ExchangeAnalysis,
+  FloodPolicyInput,
+  FloodVerifierOptions,
+  FloodPolicyReport,
+} from './overlay/floodVerifier.js';
 
 // Validator Key Rotation Verifier (Issue #522)
 export {
@@ -1069,6 +1725,34 @@ export type {
   RotationPhase,
   KeyRotationReport,
 } from './overlay/keyRotationVerifier.js';
+export {
+  ConnectionFloodingDefenseTester,
+  renderFloodingDefenseReport,
+  tcpConnector,
+  helloHandshake,
+  floodingDefenseRules,
+  floodingDefenseRuleIds,
+  MAX_BURST_CONNECTIONS,
+  MIN_CONNECTION_INTERVAL_MS,
+  MAX_HOLD_MS,
+  MAX_RECOVERY_WINDOW_MS,
+  PEER_PORT_UNREACHABLE,
+  PEER_UNRESPONSIVE_AFTER_BURST,
+  PEER_SLOW_RECOVERY,
+  PEER_HANDSHAKE_DROPPED,
+  PEER_LATENCY_DEGRADED,
+  PEER_NO_THROTTLING_OBSERVED,
+  PEER_HANDSHAKE_UNVERIFIED,
+} from './overlay/floodingTester.js';
+export type {
+  ConnectStatus,
+  ConnectOutcome,
+  PeerConnector,
+  PeerHandshake,
+  FloodingTesterOptions,
+  BurstStats,
+  FloodingDefenseReport,
+} from './overlay/floodingTester.js';
 
 // Overlay Heartbeat Watchdog (Issue #523)
 export {
@@ -1102,7 +1786,6 @@ export type {
   HeartbeatReport,
   HeartbeatWatchdogOptions,
 } from './overlay/heartbeatWatchdog.js';
-
 // Scheduled Maintenance-Mode Verifier (Issue #775)
 export {
   MaintenanceModeVerifier,
@@ -1122,3 +1805,473 @@ export type {
   StatusPageCheck,
   WellKnownCheck,
 } from './resilience/maintenanceModeVerifier.js';
+export {
+  Tier1QuorumAlignmentVerifier,
+  parseQuorumConfig,
+  isSatisfied,
+  thresholdFromPercent,
+  renderTier1AlignmentReport,
+  tier1AlignmentRules,
+  tier1AlignmentRuleIds,
+  DEFAULT_THRESHOLD_PERCENT,
+  TIER1_INDEPENDENT_QUORUM,
+  TIER1_SPLIT_QUORUM,
+  TIER1_NARROW_AGREEMENT,
+  TIER1_LOW_REPRESENTATION,
+  TIER1_PARTIAL_ORGANIZATION,
+  TIER1_UNVERIFIED_VALIDATOR,
+  TIER1_UNRESOLVED_VALIDATOR,
+  TIER1_THRESHOLD_INVALID,
+  TIER1_QUORUM_UNDECLARED,
+} from './overlay/tier1AlignmentVerifier.js';
+export type {
+  QuorumSetNode,
+  DeclaredValidator,
+  ParsedQuorumConfig,
+  Tier1OrganizationCoverage,
+  QuorumSetCoverage,
+  Tier1AlignmentReport,
+  Tier1AlignmentOptions,
+} from './overlay/tier1AlignmentVerifier.js';
+export {
+  DEFAULT_TIER1_CATALOG,
+  TIER1_CATALOG_VERSION,
+  MAX_TIER1_ORGANIZATIONS,
+  parseTier1Catalog,
+} from './overlay/tier1Catalog.js';
+export type { Tier1Catalog, Tier1Organization, Tier1Validator } from './overlay/tier1Catalog.js';
+
+export { detectFootprintCollisions } from './soroban/footprintDetector.js';
+export type {
+  Contention,
+  FootprintDetectorOptions,
+  FootprintKey,
+  FootprintReport,
+  TransactionTemplate,
+} from './soroban/footprintDetector.js';
+export { analyzeWasmBinary, auditWasmOptimization } from './soroban/wasmOptimizationVerifier.js';
+export type {
+  WasmOptimizationOptions,
+  WasmOptimizationReport,
+  WasmSizeInfo,
+} from './soroban/wasmOptimizationVerifier.js';
+export {
+  analyzeSanctionsCompliance,
+  verifySanctionsCompliance,
+} from './protocols/sep31Sanctions.js';
+export type {
+  CorridorCompliance,
+  SanctionsComplianceReport,
+  SanctionsValidatorOptions,
+} from './protocols/sep31Sanctions.js';
+
+export {
+  RpcFeeVersionMatrixTester,
+  analyzeTomlRequirements,
+  renderFeeVersionJson,
+  renderFeeVersionMarkdown,
+  FEE_PERCENTILES,
+} from './horizon/rpcFeeVersionTester.js';
+export type {
+  FeeDistributionSummary,
+  FeePercentile,
+  FeeStatsSummary,
+  RpcFeeVersionMatrixReport,
+  RpcFeeVersionTesterOptions,
+  RpcMatrixIssue,
+  RpcMatrixIssueKind,
+  RpcMatrixRunOptions,
+  RpcProviderReport,
+  RpcProviderSource,
+  VersionFieldStyle,
+  VersionInfoSummary,
+} from './horizon/rpcFeeVersionTester.js';
+
+export {
+  HorizonEffectsWatchdog,
+  IncidentWebhookDispatcher as EffectsIncidentWebhookDispatcher,
+  FileCursorStore,
+  MemoryCursorStore,
+  collectPrivilegedAccounts,
+  classifyEffect,
+} from './horizon/effectsWatchdog.js';
+export type {
+  EffectSeverity,
+  EffectsCursorStore,
+  HorizonEffect,
+  HorizonEffectsWatchResult,
+  HorizonEffectsWatchdogOptions,
+  IncidentAlertEvent,
+  IncidentWebhookDispatcherOptions,
+  PrivilegedAccount,
+  WatchError,
+} from './horizon/effectsWatchdog.js';
+
+export {
+  FriendbotSandboxHarness,
+  MainnetSafetyGuardError,
+  SANDBOX_NETWORKS,
+  assertNonMainnet,
+  buildSandboxStellarToml,
+  resolveSandboxNetwork,
+} from './horizon/friendbotSandbox.js';
+export type {
+  FriendbotSandboxOptions,
+  ProvisionOptions,
+  SandboxNetwork,
+  SandboxNetworkConfig,
+  SandboxProvisionResult,
+  SandboxTeardownResult,
+} from './horizon/friendbotSandbox.js';
+
+export { FeeBumpEnvelopeAuditor, auditFeeBumpEnvelope } from './horizon/feeBumpAuditor.js';
+export type {
+  FeeBumpAuditOptions,
+  FeeBumpAuditResult,
+  FeeBumpDecodedEnvelope,
+  FeeBumpFinding,
+  SignatureSummary,
+} from './horizon/feeBumpAuditor.js';
+export {
+  OrderbookLiquidityAnalyzer,
+  analyzeOrderbookSnapshot,
+  auditOrderbook,
+} from './horizon/orderbookAnalyzer.js';
+export type {
+  AssetLiquidityReport,
+  LiquidityHealth,
+  OrderbookAnalyzerOptions,
+  OrderbookAuditReport,
+  OrderbookFinding,
+  OrderbookLevel,
+  OrderbookQuoteAsset,
+  OrderbookSnapshot,
+} from './horizon/orderbookAnalyzer.js';
+export { AsyncTxSubmissionVerifier, MockHorizonAsyncSimulator } from './horizon/asyncTxVerifier.js';
+export type {
+  AsyncSubmissionResponse,
+  AsyncSubmissionStatus,
+  DecodedOperationResult,
+  DecodedTransactionResult,
+  HorizonAsyncSupport,
+  PollOptions,
+  PollOutcome,
+  PollState,
+  SubmissionDecision,
+} from './horizon/asyncTxVerifier.js';
+export {
+  StellarCoreConfigAuditor,
+  auditStellarCoreConfig,
+  redactCoreConfigSecrets,
+} from './horizon/stellarCoreConfigAuditor.js';
+export type {
+  CoreConfigAuditOptions,
+  CoreConfigAuditReport,
+  CoreConfigFinding,
+  CoreConfigParityReport,
+} from './horizon/stellarCoreConfigAuditor.js';
+
+export { LedgerHashChainVerifier, RecordMarkingError } from './horizon/ledgerHashChainVerifier.js';
+export type {
+  LedgerChainInput,
+  LedgerChainIssue,
+  LedgerChainIssueKind,
+  LedgerChainReport,
+  LedgerChainVerifyOptions,
+} from './horizon/ledgerHashChainVerifier.js';
+
+export {
+  declaredLicense,
+  evaluateSpdx,
+  LICENSE_POLICIES,
+  LicenseComplianceScanner,
+  parseLicensePolicy,
+  parseSpdxExpression,
+  renderLicenseReport,
+  SpdxSyntaxError,
+} from './supply-chain/licenseScanner.js';
+export type {
+  LicenseFinding,
+  LicenseFindingKind,
+  LicensePolicy,
+  LicenseReport,
+  LicenseScanOptions,
+  LicenseVerdict,
+  SpdxNode,
+} from './supply-chain/licenseScanner.js';
+export { OfflineAuditBundler, renderBundleVerification } from './supply-chain/offlineBundler.js';
+export type {
+  BundleInput,
+  BundleManifest,
+  BundleVerification,
+  OfflineRunResult,
+  PackedBundle,
+  VerifyBundleOptions,
+} from './supply-chain/offlineBundler.js';
+export { OfflineNetworkError, withNetworkBlocked } from './supply-chain/networkGuard.js';
+export {
+  createGitRunner,
+  DEFAULT_AUDITED_PATHS,
+  GitSignatureVerifier,
+  parseAllowedSigners,
+  renderGitSignatureReport,
+} from './supply-chain/gitSignatureVerifier.js';
+export type {
+  AllowedSigners,
+  GitResult,
+  GitRunner,
+  GitSignatureOptions,
+  GitSignatureReport,
+  SignatureRecord,
+  SignatureVerdict,
+} from './supply-chain/gitSignatureVerifier.js';
+export {
+  decodeTokenClaims,
+  normalizeTrustPolicy,
+  OidcWorkloadValidator,
+  parsePolicySource,
+  renderOidcReport,
+} from './supply-chain/oidcWorkloadValidator.js';
+export type {
+  CloudProvider,
+  OidcFinding,
+  OidcPolicyReport,
+  OidcRule,
+  TokenCheck,
+  TokenReport,
+  TrustGrant,
+} from './supply-chain/oidcWorkloadValidator.js';
+export {
+  TomlTimelineForensics,
+  formatTimelineMarkdown,
+  formatTimelineTable,
+} from './analytics/timelineForensics.js';
+export type {
+  ForensicEvent,
+  ForensicEventSeverity,
+  ForensicEventType,
+  GitTimelineOptions,
+  RevisionSnapshot,
+  SemanticDiffEntry,
+  TimelineEntry,
+  TimelineForensicsReport,
+  TimelineFormat,
+} from './analytics/timelineForensics.js';
+export {
+  DifferentialPrivacyAggregator,
+  PrivacyBudgetExhaustedError,
+  clampValue,
+  formatPrivateReportText,
+} from './analytics/differentialPrivacy.js';
+export type {
+  AnchorTelemetryRecord,
+  BatchAggregationOptions,
+  DifferentialPrivacyOptions,
+  NoiseMechanism,
+  PrivacyBudgetStatus,
+  PrivateEcosystemReport,
+  PrivateQueryResult,
+  QueryBudgetEntry,
+} from './analytics/differentialPrivacy.js';
+export {
+  AuditHistoryWarehouse,
+  WAREHOUSE_SCHEMA_VERSION,
+  computeReadinessScore,
+  renderTrendText,
+  sha256Hex,
+} from './analytics/auditWarehouse.js';
+export type {
+  AuditFindingRecord,
+  AuditRunSnapshot,
+  AuditWarehouseOptions,
+  FlappingRuleEntry,
+  MttrEntry,
+  RecordRunInput,
+  RegressionAlert,
+  ScoreTrendPoint,
+  ScoreTrendReport,
+  StorageBackend,
+  TrendWindow,
+} from './analytics/auditWarehouse.js';
+export { ANALYTICS_SCHEMAS, ColumnarAnalyticsExporter } from './analytics/columnarExporter.js';
+export type {
+  AnalyticsTableName,
+  ArrowLogicalType,
+  BatchDomainReport,
+  ColumnarBatch,
+  ColumnFieldSchema,
+  SqlDialect,
+  TableSchema,
+} from './analytics/columnarExporter.js';
+export {
+  DEFAULT_PILLAR_WEIGHTS,
+  EcosystemLeaderboardAggregator,
+  assignTierBadge,
+  computePercentile,
+} from './analytics/leaderboardAggregator.js';
+export type {
+  AnchorBatchInput,
+  AnchorLeaderboardEntry,
+  CohortStatistics,
+  LeaderboardOptions,
+  LeaderboardReport,
+  PillarName,
+  PillarWeights,
+  TierBadge,
+  TopViolationEntry,
+} from './analytics/leaderboardAggregator.js';
+export { SignedAttestationEngine } from './analytics/signedAttestation.js';
+export type {
+  AttestationPayload,
+  AttestationReceipt,
+  SignAttestationInput,
+  VerifyAttestationInput,
+  VerifyAttestationResult,
+} from './analytics/signedAttestation.js';
+export {
+  escapeHclString,
+  extractHostingInfo,
+  TerraformHclGenerator,
+  validateHclSyntax,
+} from './generators/terraformHcl.js';
+export type {
+  ExtractedTomlHostingInfo,
+  HclSanityCheckResult,
+  TerraformCloudProvider,
+  TerraformHclOptions,
+  TerraformHclResult,
+} from './generators/terraformHcl.js';
+export {
+  JSON_RPC_INTERNAL_ERROR,
+  JSON_RPC_INVALID_PARAMS,
+  JSON_RPC_INVALID_REQUEST,
+  JSON_RPC_METHOD_NOT_FOUND,
+  JSON_RPC_PARSE_ERROR,
+  JsonRpcLintServer,
+  RPC_METHODS,
+} from './rpc/jsonRpcServer.js';
+export type {
+  JsonRpcErrorObject,
+  JsonRpcRequest,
+  JsonRpcResponse,
+  JsonRpcServerOptions,
+} from './rpc/jsonRpcServer.js';
+export { ApiCollectionExporter } from './generators/apiCollection.js';
+export type {
+  ApiCollectionOptions,
+  BrunoWorkspace,
+  CollectionFormat,
+  PostmanCollectionV21,
+  PostmanEvent,
+  PostmanFolderItem,
+  PostmanRequestItem,
+  PostmanVariable,
+} from './generators/apiCollection.js';
+export { APPLE_AASA_MAX_BYTES, MobileDeepLinkVerifier } from './network/mobileDeepLinkVerifier.js';
+export type {
+  DeepLinkDiagnostic,
+  DeepLinkFetchFn,
+  DeepLinkFetchResponse,
+  DeepLinkPlatform,
+  DeepLinkVerificationResult,
+  MobileDeepLinkVerifierOptions,
+} from './network/mobileDeepLinkVerifier.js';
+export {
+  HarReplayEngine,
+  HarCacheMissError,
+  normalizeHarUrl,
+  parseHarArchive,
+  redactHeaders,
+  REDACTED_VALUE,
+  SENSITIVE_HEADERS,
+} from './network/harReplay.js';
+export type {
+  HarArchive,
+  HarContent,
+  HarCookie,
+  HarEntry,
+  HarLog,
+  HarNameValue,
+  HarPostData,
+  HarReplayOptions,
+  HarRequest,
+  HarResponse,
+  HarTimings,
+} from './network/harReplay.js';
+export {
+  TomlInitWizard,
+  WIZARD_PROFILES,
+  isWizardProfile,
+  renderTomlBlueprint,
+  validateContractId,
+  validateEmail,
+  validateHostPort,
+  validateHttpsUrl,
+  validateNonEmpty,
+  validatePublicKey,
+} from './init/wizard.js';
+export type {
+  WizardAnswers,
+  WizardProfile,
+  WizardResult,
+  WizardRunOptions,
+} from './init/wizard.js';
+export {
+  ObservabilityDashboardGenerator,
+  DASHBOARD_TARGETS,
+  OBSERVABILITY_METRICS,
+  PROMETHEUS_METRIC_NAME_RE,
+  inspectManifest,
+  isDashboardTarget,
+  validateDatadogBundle,
+  validateGrafanaDashboard,
+} from './generators/observabilityDashboards.js';
+export type {
+  DashboardTarget,
+  DashboardValidationResult,
+  DatadogBundle,
+  DatadogMonitor,
+  DatadogWidget,
+  DiscoveredCurrency,
+  DiscoveredService,
+  DiscoveredValidator,
+  GrafanaDashboard,
+  GrafanaGridPos,
+  GrafanaPanel,
+  GrafanaTarget,
+  ManifestInventory,
+  ValidationIssue,
+} from './generators/observabilityDashboards.js';
+export {
+  TypedConfigSchemaExporter,
+  SCHEMA_FORMATS,
+  escapeCueRegex,
+  isSchemaFormat,
+} from './generators/typedConfigSchema.js';
+export type { DhallPackage, SchemaFormat } from './generators/typedConfigSchema.js';
+
+export { MicaComplianceValidator } from './compliance/micaValidator.js';
+export type {
+  MicaOptions,
+  MicaReadiness,
+  MicaCurrencyReadiness,
+  MicaClassification,
+} from './compliance/micaValidator.js';
+export { LeiComplianceVerifier, leiCheckDigits } from './compliance/leiVerifier.js';
+export type { LeiOptions, LeiEvidence, LeiVerification } from './compliance/leiVerifier.js';
+export { Iso4217CurrencyValidator } from './compliance/iso4217Validator.js';
+export type { Iso4217Validation } from './compliance/iso4217Validator.js';
+export {
+  ISO4217_ACTIVE,
+  ISO4217_WITHDRAWN,
+  ISO4217_REPLACEMENTS,
+  ISO4217_SNAPSHOT_DATE,
+} from './compliance/iso4217Data.js';
+export type { Iso4217Entry } from './compliance/iso4217Data.js';
+export { Iso20022MappingVerifier } from './compliance/iso20022Verifier.js';
+export type {
+  Iso20022Options,
+  Iso20022Result,
+  Iso20022Mapping,
+} from './compliance/iso20022Verifier.js';
+
