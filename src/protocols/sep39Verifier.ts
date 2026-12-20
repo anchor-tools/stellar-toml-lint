@@ -149,7 +149,9 @@ function b32encode(bytes: Uint8Array): string {
 /** Base32 decode (RFC 4648). */
 function b32decode(str: string): Uint8Array | null {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  const clean = str.replace(/=+$/, '');
+  let end = str.length;
+  while (end > 0 && str.charAt(end - 1) === '=') end--;
+  const clean = str.slice(0, end);
   if (!/^[A-Za-z2-7]+$/.test(clean)) return null;
 
   const v: Record<string, number> = {};
