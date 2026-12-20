@@ -88,6 +88,8 @@ export const FLAGS: readonly FlagSpec[] = [
   { long: '--lsp', description: 'Run as a Language Server on stdio' },
   { long: '--quiet', short: '-q', description: 'Report errors only' },
   { long: '--watch', short: '-w', description: 'Re-lint when files change' },
+  { long: '--accessible', description: 'Screen-reader friendly output' },
+  { long: '--accessible-brief', description: '--accessible without suggestion or spec lines' },
   { long: '--show-help-urls', description: 'Print the spec link for each finding' },
   { long: '--no-suggestions', description: 'Hide diagnostic suggestions' },
   { long: '--health-check', description: 'Ping declared endpoint URLs' },
