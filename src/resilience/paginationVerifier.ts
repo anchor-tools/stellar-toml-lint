@@ -480,7 +480,7 @@ export class PaginationContinuityVerifier {
     const digests = new Map<string, number>();
     const requestedUrls = new Set<string>();
     const seenCursors = new Set<string>();
-    let termination: PaginationTermination = 'no-next-link';
+    let termination: PaginationTermination;
 
     let currentUrl = withQuery(baseUrl, {
       limit: String(pageSize),
