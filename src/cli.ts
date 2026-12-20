@@ -276,11 +276,9 @@ import {
   verifySlsaProvenance,
   type SlsaLevel,
 } from './gitops/slsaVerifier.js';
-import { createIvms101Rule, validateIvms101Payload } from './compliance/ivms101Validator.js';
-import type { KeybaseHandleResult } from './protocols/principalsKeybaseVerifier.js';
-import { createPrincipalsKeybaseRule, lookupKeybaseHandle, validateIdPhotoHash } from './protocols/principalsKeybaseVerifier.js';
-import type { DecodeResult } from './protocols/sep23StrkeyValidator.js';
-import { createStrkeyValidatorRule, classifyStrkey } from './protocols/sep23StrkeyValidator.js';
+import { validateIvms101Payload } from './compliance/ivms101Validator.js';
+import { createPrincipalsKeybaseRule } from './protocols/principalsKeybaseVerifier.js';
+import { classifyStrkey } from './protocols/sep23StrkeyValidator.js';
 import { createSep39Rule } from './protocols/sep39Verifier.js';
 import { allRules, IAC_DEPLOYMENT_RULE } from './rules/index.js';
 import { PRESETS, resolvePreset, type PresetName } from './presets.js';
@@ -309,12 +307,7 @@ import { getTomlJsonSchema } from './schema.js';
 import { runCloudKmsSignerCheck, type KmsThresholdLevel } from './gitops/kmsSignerCoordinator.js';
 import { formatKmsSignerReport } from './gitops/kmsReport.js';
 import { KmsError } from './gitops/kmsTypes.js';
-import {
-  runMigration,
-  dryRun as dryRunMigration,
-  type MigrationTarget,
-} from './codemod/migrate.js';
-import type { Diagnostic, LintResult, RuleOverrides, RuleContext, Severity } from './types.js';
+import type { Diagnostic, LintOptions, LintResult, RuleOverrides, RuleContext } from './types.js';
 import {
   DriftDetectionError,
   GitOpsDriftDetector,
@@ -341,7 +334,6 @@ import {
   SUPPLY_CHAIN_COMMANDS,
   SUPPLY_CHAIN_USAGE,
 } from './supply-chain/cli.js';
-import type { Diagnostic, LintOptions, LintResult, RuleOverrides } from './types.js';
 import type { SemanticRule } from './engine/semanticRuleEngine.js';
 import {
   AuditHistoryWarehouse,
@@ -4880,7 +4872,9 @@ async function main(argv: string[]): Promise<number> {
               const inspectStrkey = (addr: string) => {
                 const result = classifyStrkey(addr);
                 if (result.valid) {
-                  process.stdout.write(`  ${addr}: version=${result.version}, type=${result.type}\n`);
+                  process.stdout.write(
+                    `  ${addr}: version=${result.version}, type=${result.type}\n`,
+                  );
                 } else {
                   process.stdout.write(`  ${addr}: invalid - ${result.error}\n`);
                 }
@@ -4931,9 +4925,12 @@ async function main(argv: string[]): Promise<number> {
               if (fileResult.parsed.VALIDATORS && Array.isArray(fileResult.parsed.VALIDATORS)) {
                 fileResult.parsed.VALIDATORS.forEach(
                   (validator: Record<string, unknown>, i: number) => {
-                    if (validator.ed25519_signed_payload !== undefined && typeof validator.ed25519_signed_payload === 'string') {
+                    if (
+                      validator.ed25519_signed_payload !== undefined &&
+                      typeof validator.ed25519_signed_payload === 'string'
+                    ) {
                       process.stdout.write(`VALIDATORS[${i}].ed25519_signed_payload: `);
-                      const violations = rule.run({
+                      rule.run({
                         doc: fileResult.parsed,
                         report: (d: Diagnostic) => {
                           d.path = d.path
@@ -4971,7 +4968,7 @@ async function main(argv: string[]): Promise<number> {
               if (Array.isArray(principals)) {
                 principals.forEach((principal, i) => {
                   const rule = createPrincipalsKeybaseRule();
-                  const violations = rule.run({
+                  rule.run({
                     doc: fileResult.parsed,
                     report: (d: Diagnostic) => {
                       d.path = d.path
@@ -5894,22 +5891,6 @@ function parseArgs(argv: string[]): Cli | 'handled' {
 
       case '--audit-vault-secrets':
         cli.auditVaultSecrets = true;
-        break;
-
-      case '--verify-ivms101':
-        cli.verifyIvms101 = true;
-        break;
-
-      case '--verify-principals':
-        cli.verifyPrincipals = true;
-        break;
-
-      case '--inspect-strkey':
-        cli.inspectStrkey = true;
-        break;
-
-      case '--verify-sep39':
-        cli.verifySep39 = true;
         break;
 
       case '--follow-links':

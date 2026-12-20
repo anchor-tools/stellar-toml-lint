@@ -8,7 +8,6 @@
  * @module src/compliance/ivms101Validator
  */
 
-import { ivms101Schema } from './ivms101Schema.js';
 import type { Diagnostic, Rule } from '../types.js';
 
 /** Rule IDs for IVMS-101 validator diagnostics. */
@@ -21,12 +20,7 @@ class ValidationResult {
   diagnostics: Diagnostic[] = [];
 
   /** Report a diagnostic with a path string. */
-  report(
-    rule: string,
-    severity: Diagnostic['severity'],
-    message: string,
-    pointer: string,
-  ): void {
+  report(rule: string, severity: Diagnostic['severity'], message: string, pointer: string): void {
     this.diagnostics.push({
       rule,
       severity,
@@ -53,9 +47,7 @@ class ValidationResult {
  * - Optional `intermediaryVASP`
  * - All required and conditional fields per the spec
  */
-function validateIvms101(
-  payload: unknown,
-): { valid: boolean; diagnostics: Diagnostic[] } {
+function validateIvms101(payload: unknown): { valid: boolean; diagnostics: Diagnostic[] } {
   const result = new ValidationResult();
 
   if (payload === undefined || payload === null) {
@@ -124,11 +116,7 @@ function validateIvms101(
 /**
  * Validate originator object with NaturalPerson or LegalPerson.
  */
-function validateOriginator(
-  originator: unknown,
-  result: ValidationResult,
-  prefix: string,
-): void {
+function validateOriginator(originator: unknown, result: ValidationResult, prefix: string): void {
   if (originator === undefined || originator === null) {
     result.report(
       prefix + '/missing-originator',
@@ -168,7 +156,11 @@ function validateOriginator(
 
   // Validate national identifier type
   if (obj.nationalIdentifierType !== undefined) {
-    validateNationalIdentifierType(obj.nationalIdentifierType, result, prefix + '/' + 'nationalIdentifierType');
+    validateNationalIdentifierType(
+      obj.nationalIdentifierType,
+      result,
+      prefix + '/' + 'nationalIdentifierType',
+    );
   }
 
   // Validate date and place of birth if natural person
@@ -188,11 +180,7 @@ function validateOriginator(
 /**
  * Validate beneficiary object with NaturalPerson or LegalPerson.
  */
-function validateBeneficiary(
-  beneficiary: unknown,
-  result: ValidationResult,
-  prefix: string,
-): void {
+function validateBeneficiary(beneficiary: unknown, result: ValidationResult, prefix: string): void {
   if (beneficiary === undefined || beneficiary === null) {
     result.report(
       prefix + '/missing-beneficiary',
@@ -232,7 +220,11 @@ function validateBeneficiary(
 
   // Validate national identifier type
   if (obj.nationalIdentifierType !== undefined) {
-    validateNationalIdentifierType(obj.nationalIdentifierType, result, prefix + '/' + 'nationalIdentifierType');
+    validateNationalIdentifierType(
+      obj.nationalIdentifierType,
+      result,
+      prefix + '/' + 'nationalIdentifierType',
+    );
   }
 
   // Validate date and place of birth if natural person
@@ -263,12 +255,7 @@ function validateGeographicAddress(
   pointer: string,
 ): void {
   if (address === undefined || address === null) {
-    result.report(
-      pointer + '/missing',
-      'error',
-      'geographicAddress is required',
-      pointer,
-    );
+    result.report(pointer + '/missing', 'error', 'geographicAddress is required', pointer);
     return;
   }
 
@@ -397,22 +384,12 @@ function validateVaspObject(
   prefix: string,
 ): void {
   if (vasp === undefined || vasp === null) {
-    result.report(
-      pointer + '/missing',
-      'error',
-      'VASP object is required',
-      pointer,
-    );
+    result.report(pointer + '/missing', 'error', 'VASP object is required', pointer);
     return;
   }
 
   if (typeof vasp !== 'object') {
-    result.report(
-      pointer + '/invalid-type',
-      'error',
-      'VASP object must be an object',
-      pointer,
-    );
+    result.report(pointer + '/invalid-type', 'error', 'VASP object must be an object', pointer);
     return;
   }
 
@@ -482,18 +459,14 @@ function validateVaspObject(
  * Takes a partial or full IVMS-101 payload and returns diagnostics.
  * Intended use: `stellar-toml-lint verify-ivms101 --file <payload.json>`
  */
-export function validateIvms101Payload(
-  payload: unknown,
-): {
+export function validateIvms101Payload(payload: unknown): {
   valid: boolean;
   diagnostics: Diagnostic[];
   firstErrorPointer: string | undefined;
 } {
   const { valid, diagnostics } = validateIvms101(payload);
 
-  const firstErrorPointer = valid
-    ? undefined
-    : diagnostics[0]?.path;
+  const firstErrorPointer = valid ? undefined : diagnostics[0]?.path;
 
   return { valid, diagnostics, firstErrorPointer };
 }
@@ -511,8 +484,7 @@ export function createIvms101Rule(): Rule {
     id: 'compliance/ivms101',
     category: 'validators',
     severity: 'error',
-    description:
-      'Validates IVMS-101 Travel Rule payload compliance with FATF requirements',
+    description: 'Validates IVMS-101 Travel Rule payload compliance with FATF requirements',
 
     run(ctx) {
       const payload = ctx.doc.IVMS101;

@@ -98,8 +98,7 @@ export function decodeSep39(address: string): Sep39DecodeResult {
 
   // Payload length bytes 33-36 big-endian
   const len =
-    ((decoded[33] << 24) | (decoded[34] << 16) | (decoded[35] << 8) | decoded[36]) >>>
-    0;
+    ((decoded[33]! << 24) | (decoded[34]! << 16) | (decoded[35]! << 8) | decoded[36]!) >>> 0;
   result.payloadLength = len;
 
   if (len < 1 || len > 64) {
@@ -111,9 +110,8 @@ export function decodeSep39(address: string): Sep39DecodeResult {
   const payloadBytes = decoded.slice(37, 37 + len);
   result.payload = b32encode(payloadBytes).toUpperCase();
 
-  // CRC16: last 2 bytes
-  const expectedCrc =
-    (decoded[decoded.length - 2] << 8) | decoded[decoded.length - 1];
+  // CRC16: last 2 bytes, little-endian per Stellar strkey convention
+  const expectedCrc = (decoded[decoded.length - 2]! | (decoded[decoded.length - 1]! << 8)) & 0xffff;
   const computedCrc = crc16Xmodem(decoded.slice(0, decoded.length - 2));
 
   if (computedCrc !== expectedCrc) {
@@ -133,7 +131,7 @@ function b32encode(bytes: Uint8Array): string {
   let buffer = 0;
   let bits = 0;
   for (let i = 0; i < bytes.length; i++) {
-    buffer = (buffer << 8) | bytes[i];
+    buffer = (buffer << 8) | bytes[i]!;
     bits += 8;
     while (bits >= 5) {
       result += alphabet[(buffer >>> (bits - 5)) & 31];
@@ -155,7 +153,7 @@ function b32decode(str: string): Uint8Array | null {
   if (!/^[A-Za-z2-7]+$/.test(clean)) return null;
 
   const v: Record<string, number> = {};
-  for (let i = 0; i < alphabet.length; i++) v[alphabet[i]] = i;
+  for (let i = 0; i < alphabet.length; i++) v[alphabet.charAt(i)] = i;
 
   let i = 0;
   let buffer = 0;
@@ -163,7 +161,7 @@ function b32decode(str: string): Uint8Array | null {
   const bytes: number[] = [];
 
   while (i < clean.length) {
-    const c = clean[i];
+    const c = clean.charAt(i);
     const val = v[c];
     if (val === undefined) return null;
     buffer = (buffer << 5) | val;
@@ -180,24 +178,17 @@ function b32decode(str: string): Uint8Array | null {
   return new Uint8Array(bytes);
 }
 
-/** CRC16-XModem. */
+/** CRC16-XModem: init=0x0000, polynomial=0x1021, no reflection. */
 function crc16Xmodem(data: Uint8Array): number {
-  const table = new Uint16Array(256);
-  for (let i = 0; i < 256; i++) {
-    let crc = i << 8;
-    for (let j = 0; j < 8; j++) {
-      if (crc & 0x8000) crc = (crc << 1) ^ 0x1021;
-      else crc = crc << 1;
-    }
-    table[i] = crc & 0xffff;
-  }
   let crc = 0;
   for (let i = 0; i < data.length; i++) {
-    crc = (table[crc >> 8] ^ (crc << 8)) & 0xffff;
-    crc ^= data[i] & 0xff;
+    crc ^= data[i]! << 8;
+    for (let j = 0; j < 8; j++) {
+      if (crc & 0x8000) crc = ((crc << 1) ^ 0x1021) & 0xffff;
+      else crc = (crc << 1) & 0xffff;
+    }
   }
-  // Handle case where crc might be undefined if data is empty
-  return crc !== undefined ? crc : 0;
+  return crc & 0xffff;
 }
 
 /** Zero-pad hex to specified length. */
@@ -219,12 +210,10 @@ export function createSep39Rule(): Rule {
 
       // Check VALIDATORS for ed25519_signed_payload
       if (doc.VALIDATORS && Array.isArray(doc.VALIDATORS)) {
-        ;(doc.VALIDATORS as Record<string, unknown>[]).forEach(
+        (doc.VALIDATORS as Record<string, unknown>[]).forEach(
           (v: Record<string, unknown>, i: number) => {
             if (v.ed25519_signed_payload && typeof v.ed25519_signed_payload === 'string') {
-              const violations = validatePayloadLengthResult(
-                decodeSep39(v.ed25519_signed_payload)
-              );
+              const violations = validatePayloadLengthResult(decodeSep39(v.ed25519_signed_payload));
               for (const dv of violations) {
                 dv.path = dv.path
                   ? 'VALIDATORS[' + i + '].ed25519_signed_payload.' + dv.path.split('.').pop()
@@ -240,9 +229,7 @@ export function createSep39Rule(): Rule {
 }
 
 /** Validate decode result and return diagnostics. */
-function validatePayloadLengthResult(
-  result: Sep39DecodeResult,
-): Diagnostic[] {
+function validatePayloadLengthResult(result: Sep39DecodeResult): Diagnostic[] {
   const diags: Diagnostic[] = [];
   if (result.payloadLength === 0) {
     diags.push({

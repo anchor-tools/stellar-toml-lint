@@ -616,10 +616,7 @@ export {
   lookupKeybaseHandle,
   validateIdPhotoHash,
 } from './protocols/principalsKeybaseVerifier.js';
-export {
-  createStrkeyValidatorRule,
-  classifyStrkey,
-} from './protocols/sep23StrkeyValidator.js';
+export { createStrkeyValidatorRule, classifyStrkey } from './protocols/sep23StrkeyValidator.js';
 export { createSep39Rule } from './protocols/sep39Verifier.js';
 export {
   auditTomlAuthTree,

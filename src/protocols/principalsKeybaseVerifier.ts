@@ -45,7 +45,8 @@ export async function lookupKeybaseHandle(
   const fetchFn = options?.fetch ?? globalThis.fetch;
 
   try {
-    const apiUrl = 'https://keybase.io/_/api/users/lookup.json?names[]=' + encodeURIComponent(handle);
+    const apiUrl =
+      'https://keybase.io/_/api/users/lookup.json?names[]=' + encodeURIComponent(handle);
     const response = await fetchFn(apiUrl);
 
     if (!response.ok) {
@@ -78,20 +79,24 @@ export async function lookupKeybaseHandle(
     }
 
     // Check PGP key status
-    const pgpKeyStatus = (user as {
-      pgp_key?: { status: string; revoked?: boolean; expired?: boolean };
-    }).pgp_key?.status;
-    const pgpKeyRevoked = (user as {
-      pgp_key?: { status: string; revoked?: boolean; expired?: boolean };
-    }).pgp_key?.revoked;
-    const pgpKeyExpired = (user as {
-      pgp_key?: { status: string; revoked?: boolean; expired?: boolean };
-    }).pgp_key?.expired;
+    const pgpKeyStatus = (
+      user as {
+        pgp_key?: { status: string; revoked?: boolean; expired?: boolean };
+      }
+    ).pgp_key?.status;
+    const pgpKeyRevoked = (
+      user as {
+        pgp_key?: { status: string; revoked?: boolean; expired?: boolean };
+      }
+    ).pgp_key?.revoked;
+    const pgpKeyExpired = (
+      user as {
+        pgp_key?: { status: string; revoked?: boolean; expired?: boolean };
+      }
+    ).pgp_key?.expired;
 
     const pgpKeyActive =
-      pgpKeyStatus === 'verified' &&
-      pgpKeyRevoked !== true &&
-      pgpKeyExpired !== true;
+      pgpKeyStatus === 'verified' && pgpKeyRevoked !== true && pgpKeyExpired !== true;
 
     // Extract proofs (simplified)
     const domainProofs: string[] = [];
@@ -106,7 +111,8 @@ export async function lookupKeybaseHandle(
         const service = (proof as { service?: string }).service?.toLowerCase() || '';
         const username = (proof as { username?: string }).username;
         if (service.includes('github') && username) githubProofs.push(username);
-        else if (service.includes('twitter') || service.includes('x')) twitterProofs.push(username || '');
+        else if (service.includes('twitter') || service.includes('x'))
+          twitterProofs.push(username || '');
         else if (service.includes('dns') && username) dnsProofs.push(username);
         else if (service.includes('social') && username) socialProofs.push(username);
       }
@@ -149,8 +155,10 @@ export function validateIdPhotoHash(hash: string): boolean {
  * @returns Diagnostic list
  */
 export function validatePrincipalsEntry(
-  principal: { name?: string; keybase?: string; github?: string; twitter?: string; id_photo_hash?: string } | undefined,
-  options?: { anchorDomain?: string },
+  principal:
+    | { name?: string; keybase?: string; github?: string; twitter?: string; id_photo_hash?: string }
+    | undefined,
+  _options?: { anchorDomain?: string },
 ): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
 
@@ -219,9 +227,7 @@ export function validatePrincipalsEntry(
  * @param options Configuration options
  * @returns A Rule instance
  */
-export function createPrincipalsKeybaseRule(
-  options?: { anchorDomain?: string },
-): Rule {
+export function createPrincipalsKeybaseRule(options?: { anchorDomain?: string }): Rule {
   return {
     id: 'sep1/principals-keybase',
     category: 'principals',
@@ -242,18 +248,21 @@ export function createPrincipalsKeybaseRule(
       }
 
       principals.forEach((principal, i) => {
-        const principalObj =
-          principal as {
-            name?: string;
-            keybase?: string;
-            github?: string;
-            twitter?: string;
-            id_photo_hash?: string;
-          } | undefined;
+        const principalObj = principal as
+          | {
+              name?: string;
+              keybase?: string;
+              github?: string;
+              twitter?: string;
+              id_photo_hash?: string;
+            }
+          | undefined;
         const diags = validatePrincipalsEntrySync(principalObj, options);
 
         for (const d of diags) {
-          const path = d.path ? 'PRINCIPALS[' + i + '].' + d.path.split('.').pop() : 'PRINCIPALS[' + i + ']';
+          const path = d.path
+            ? 'PRINCIPALS[' + i + '].' + d.path.split('.').pop()
+            : 'PRINCIPALS[' + i + ']';
           ctx.report({ ...d, path });
         }
       });
@@ -263,14 +272,16 @@ export function createPrincipalsKeybaseRule(
 
 /** Synchronous version of validatePrincipalsEntry. */
 function validatePrincipalsEntrySync(
-  principal: {
-    name?: string;
-    keybase?: string;
-    github?: string;
-    twitter?: string;
-    id_photo_hash?: string;
-  } | undefined,
-  options?: { anchorDomain?: string },
+  principal:
+    | {
+        name?: string;
+        keybase?: string;
+        github?: string;
+        twitter?: string;
+        id_photo_hash?: string;
+      }
+    | undefined,
+  _options?: { anchorDomain?: string },
 ): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
 
@@ -307,10 +318,7 @@ function validatePrincipalsEntrySync(
 
   // Validate twitter
   if (twitter !== undefined && twitter !== null) {
-    if (
-      !/^(@)?[a-zA-Z0-9_]{1,15}$/.test(twitter) &&
-      twitter !== '1'
-    ) {
+    if (!/^(@)?[a-zA-Z0-9_]{1,15}$/.test(twitter) && twitter !== '1') {
       diagnostics.push({
         rule: PRINCIPALS_KEYBASE_RULE_PREFIX + '/invalid-twitter',
         severity: 'error',
