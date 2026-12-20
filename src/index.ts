@@ -1786,6 +1786,25 @@ export type {
   HeartbeatReport,
   HeartbeatWatchdogOptions,
 } from './overlay/heartbeatWatchdog.js';
+// Scheduled Maintenance-Mode Verifier (Issue #775)
+export {
+  MaintenanceModeVerifier,
+  auditMaintenance,
+  parseRetryAfter,
+  renderMaintenanceReport,
+} from './resilience/maintenanceModeVerifier.js';
+export type {
+  MaintenanceAuditReport,
+  MaintenanceEndpointCheck,
+  MaintenanceFinding,
+  MaintenanceFindingCode,
+  MaintenanceFindingSeverity,
+  MaintenanceModeVerifierOptions,
+  RetryAfterParseResult,
+  RetryAfterReason,
+  StatusPageCheck,
+  WellKnownCheck,
+} from './resilience/maintenanceModeVerifier.js';
 export {
   Tier1QuorumAlignmentVerifier,
   parseQuorumConfig,
