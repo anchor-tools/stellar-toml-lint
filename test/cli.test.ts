@@ -70,6 +70,14 @@ describe('cli', () => {
     expect(stdout).toContain('--soroban-rpc');
     expect(stdout).toContain('checkstyle');
     expect(stdout).toContain('verify-archive-gpg');
+    expect(stdout).toContain('audit-rpc-feestats');
+    expect(stdout).toContain('verify-ledger-chain');
+  });
+
+  it('refuses a sandbox request for Public Mainnet at the CLI layer', async () => {
+    const { code, stderr } = await cli(['sandbox', 'provision', '--network', 'mainnet']);
+    expect(code).toBe(2);
+    expect(stderr).toContain('MainnetSafetyGuardError');
   });
 
   it('validates the required archive GPG command arguments', async () => {
@@ -463,5 +471,36 @@ describe('cli -f markdown', () => {
     const { code, stdout } = await cli([fixture('valid.toml'), '-f', 'markdown']);
     expect(code).toBe(0);
     expect(stdout).toContain('No SEP-1 issues found');
+  });
+
+  it('wires the cross-chain bridge verifiers', async () => {
+    const { stdout } = await cli(['--help']);
+    for (const flag of [
+      '--verify-por-feed',
+      '--verify-solana-bridge',
+      '--audit-erc4626-vaults',
+      'audit-wormhole-vaa',
+    ]) {
+      expect(stdout).toContain(flag);
+    }
+    const rules = await cli(['--list-rules']);
+    expect(rules.stdout).toContain('por/stale-feed');
+    expect(rules.stdout).toContain('wormhole/insufficient-quorum');
+    const clean = await cli([
+      fixture('valid.toml'),
+      '--verify-por-feed',
+      '--verify-solana-bridge',
+      '--audit-erc4626-vaults',
+    ]);
+    expect(clean.code).toBe(0);
+  });
+
+  it('audits a truncated Wormhole VAA and rejects bad usage', async () => {
+    const truncated = await cli(['audit-wormhole-vaa', '--vaa', '0x0100000004']);
+    expect(truncated.code).toBe(1);
+    expect(truncated.stdout).toContain('wormhole/malformed-vaa');
+    const json = await cli(['audit-wormhole-vaa', '--vaa', '0x01', '--format', 'json']);
+    expect(JSON.parse(json.stdout).diagnostics[0].rule).toBe('wormhole/malformed-vaa');
+    expect((await cli(['audit-wormhole-vaa'])).code).toBe(2);
   });
 });
