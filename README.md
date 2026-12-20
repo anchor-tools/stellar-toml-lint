@@ -75,7 +75,7 @@ chmod +x stellar-toml-lint-linux-x64
 sudo install -m 0755 stellar-toml-lint-linux-x64 /usr/local/bin/stellar-toml-lint
 ```
 
-Assets are published for Linux x64 (glibc and musl), Linux ARM64, macOS Intel, macOS Apple Silicon, and Windows x64. These binaries have no Node.js runtime dependency. The npm package remains available for Node.js 20+ users. Runtime dependencies for the npm package are `smol-toml`, `@stellar/stellar-base`, and `openpgp`; the pure-JS `@noble/curves` and `@noble/hashes` are installed transitively by `@stellar/stellar-base`.
+Assets are published for Linux x64 (glibc and musl), Linux ARM64, macOS Intel, macOS Apple Silicon, and Windows x64. These binaries have no Node.js runtime dependency. The npm package remains available for Node.js 20+ users. Runtime dependencies for the npm package are `smol-toml`, `@stellar/stellar-base`, `openpgp`, and `fast-xml-parser`; the pure-JS `@noble/curves` and `@noble/hashes` are installed transitively by `@stellar/stellar-base`.
 
 Releases are generated from Conventional Commits on `main`: `fix:` creates a patch release, `feat:` creates a minor release, and `BREAKING CHANGE:` creates a major release. The release workflow updates the npm and VS Code versions, changelog, GitHub release, and npm provenance.
 Commit a `.stellartomlrc.json` next to your `stellar.toml` to record the project's rule policy once
@@ -134,6 +134,58 @@ each transaction memo carries an audit reference (a URL, a 64-hex hash, a hash m
 exact 7-decimal amounts. It exits 1 when any clawback lacks a reference. Claimable-balance
 clawbacks carry no amount on the operation, so their amount is reported as `n/a`.
 
+### Cross-chain bridge and reserve verifiers
+
+Anchors whose Stellar assets are backed or bridged from other chains can declare that backing in
+`stellar.toml` and have it checked. Declarations are validated offline; the chains and Horizon are
+only queried with `--check-network`. RPC errors and rate limits (retried once) become warnings, and
+all amounts are compared as exact integers across decimal scales.
+
+```toml
+[DOCUMENTATION.PROOF_OF_RESERVES]
+CHAINLINK_FEEDS = [
+  { asset = "USDX", chain = "ethereum", aggregator = "0x...", heartbeat = 86400 },
+]
+
+[[CURRENCIES]]
+code = "USDS"
+issuer = "G..."
+solana_bridge = { spl_mint = "EPjF...", escrow_program = "worm...", escrow_token_account = "..." }
+collateral_vaults = [
+  { chain = "base", vault = "0x...", shares = "1000000", share_price = "1.04", tolerance_bps = 50 },
+]
+```
+
+- `--verify-por-feed` (or `verify-por-feed --domain <domain>`) reads `latestRoundData()` from each
+  Chainlink Proof of Reserve aggregator, requires a complete round updated within its heartbeat (at
+  most 24 hours), and checks the reserve covers the Stellar supply, reporting the collateralization
+  ratio. Feeds can also be declared per currency as `chainlink_por = { chain, aggregator }`.
+- `--verify-solana-bridge` (or `verify-solana-bridge --domain <domain>`) confirms the escrow is an
+  SPL token account for `spl_mint`, reads its balance with `getTokenAccountBalance`, and enforces
+  `locked on Solana >= minted on Stellar` with exact 9-to-7 decimal normalization.
+- `--audit-erc4626-vaults` calls `asset()`, `totalAssets()` and `convertToAssets()` on each vault,
+  flags held shares worth more than `totalAssets()`, share prices below par or drifting from the
+  declared `share_price`, and vault NAV that does not cover the Stellar supply.
+- `stellar-toml-lint audit-wormhole-vaa --vaa <hex|base64> [--guardian-set <file.json>]
+[--format text|json]` parses a Wormhole VAA with bounds-checked slices, decodes token transfer
+  payloads, recovers every guardian signature (secp256k1, Keccak-256, no native dependencies) and
+  requires a two-thirds quorum of the guardian set (`{ "index": 4, "keys": ["0x..."] }`). It exits 1
+  on any error.
+
+### TLS cipher audit
+
+`stellar-toml-lint audit-ciphers --domain <domain> [--port <n>]` handshakes with each of TLS 1.0,
+1.1, 1.2 and 1.3, requires the legacy versions to be rejected, checks the negotiated suites for
+forward secrecy and AEAD and prints an A+, A, B or F grade. It exits 1 on grade F.
+
+### HSTS and bridge audit options
+
+| Flag                      | Effect                                                                                                                                     |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--audit-hsts`            | Check `Strict-Transport-Security` on the domain and declared hosts against the Chromium preload criteria (use with `--domain`)             |
+| `--audit-emergency-pause` | Verify `[[BRIDGES]]` export pause methods, restrict pause authority and publish a 24/7 security contact                                    |
+| `--audit-bridge-quorum`   | Verify `[[BRIDGES]]` relayer thresholds meet the 2/3 BFT supermajority and staking evidence (also `audit-bridge-quorum --domain <domain>`) |
+
 `stellar-toml-lint refactor <file> [--deduplicate-assets] [--split] [--max-bytes <n>] [--out-dir <dir>]
 [--write] [--json]` merges `[[CURRENCIES]]` entries that share a code and issuer, keeping comments and
 non-conflicting metadata from every declaration. Conflicting fields keep the first value and are
@@ -142,71 +194,269 @@ validation checks that no currency or non-conflicting value was lost; the diff i
 and only `--write` changes the file. `--split` instead emits modular partials grouped by table
 (`base`, `currencies`, `validators`, …), optionally written to `--out-dir`.
 
+### Bridge evidence audit options
+
+| Flag                              | Effect                                                                                                                                |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `--audit-bridge-replays <file>`   | Match EVM lock event logs to Stellar mints and flag duplicate, unrecorded or replayable events                                        |
+| `--verify-attestations`           | Verify reserve attestation checksums and age; with `--check-network` download the PDFs (also `verify-attestations --domain <domain>`) |
+| `--audit-burn-redemptions <file>` | Verify wrapped-asset redemptions burn supply and flag pseudo-burns                                                                    |
+| `--audit-iac <path>`              | Audit Terraform and Ansible files for anchor deployment configuration issues                                                          |
+| `--audit-k8s-manifests <path>`    | Audit Kubernetes Ingress, Certificate, Issuer and ClusterIssuer YAML for cert-manager renewal problems                                |
+
 ### Options
 
-| Flag                          | Effect                                                                                                                              |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `-d, --domain <d>`            | Serving domain. Enables CORS, content-type, TLS, and `ORG_URL` checks                                                               |
-| `-f, --format <fmt>`          | `text` (default), `json`, `ndjson`, `sarif`, `github`, `junit`, `html`, `checkstyle`, `markdown`                                    |
-| `--strict`                    | Treat warnings as errors                                                                                                            |
-| `--max-warnings <n>`          | Fail if warnings exceed `n`                                                                                                         |
-| `--check-network`             | Verify accounts, CORS pre-flight responses, `HORIZON_URL`, SEP-8 flags, `ANCHOR_QUOTE_SERVER`, and SEP-6 `/info` online             |
-| `--verify-sep10`              | Verify SEP-10 nonce uniqueness and replay resistance (requires `--check-network`)                                                   |
-| `--audit-quotes`              | Book an ANCHOR_QUOTE_SERVER SEP-38 quote and execute it on TRANSFER_SERVER (requires `--check-network`)                             |
-| `--audit-unicode-security`    | Detect bidi overrides, invisible characters, Cyrillic/Greek homoglyphs, and bad language tags in string values                      |
-| `--audit-consumer-protection` | Verify `ORG_COMPLAINTS_EMAIL`, `ORG_DISPUTE_RESOLUTION_URL`, `ORG_JURISDICTION`, `ORG_LICENSES` and print a scorecard               |
-| `--audit-sep30-recovery`      | Verify `RECOVERY_SERVER` and recovery signing keys; with `--check-network` probe `/accounts/{address}` for unauthenticated recovery |
-| `--verify-promotions`         | Compare promotional fee claims with SEP-38 `/price` fees (also `verify-promotions --domain <domain>`)                               |
-| `--audit-sep38-spreads`       | Compare SEP-38 indicative and firm quote rates across small, medium and large tiers, and verify quote expiry handling               |
-| `--verify-federation-srv`     | Check `_stellar-federation._tcp.<domain>` SRV records against `FEDERATION_SERVER` (use with `--domain`)                             |
-| `--audit-esg-disclosures`     | Verify `DOCUMENTATION.ORG_ESG` disclosures and attestation signature, and print a sustainability rating                             |
-| `--audit-opentelemetry`       | Probe SEP-6, SEP-24, SEP-31 and SEP-38 `/info` endpoints with W3C Trace Context headers and inspect response correlation evidence   |
-| `--audit-kyc-fsm`             | Audit SEP-12 customer status state machines for stuck or circular onboarding (use with `--domain`)                                  |
-| `--audit-cors`                | Probe every declared endpoint for wildcard-plus-credentials and unvalidated `Origin` CORS policies (OWASP)                          |
-| `--audit-asset-security`      | Scan linked logos, images and attestations for Content-Type confusion, missing `nosniff` and SVG script vectors                     |
-| `--audit-clickjacking`        | Read `Content-Security-Policy: frame-ancestors` and `X-Frame-Options` on every interactive endpoint                                 |
-| `--crawl-peers`               | Discover validator peers with overlay `GET_PEERS` messages (requires `--check-network`)                                             |
-| `--verify-dnssec`             | Compare A/AAAA answers across Cloudflare, Google, and Quad9 DoH resolvers (requires `--check-network`)                              |
-| `--audit-dns-takeover`        | Query CNAME/NS for every referenced domain and flag dangling pointers to claimable cloud resources                                  |
-| `--audit-secrets`             | Halt with exit 1 on leaked Stellar seeds, cloud keys, tokens or PEM blocks; all output is redacted                                  |
-| `--audit-ssrf`                | Flag advertised URLs resolving to private, loopback, link-local or multicast IPs, including DNS rebinding                           |
-| `--follow-links`              | Fetch and lint the `toml` pointers in `CURRENCIES` (implied by `--domain`)                                                          |
-| `--check-contracts`           | Verify Soroban contract/WASM TTL and the SEP-45 auth interface online                                                               |
-| `--soroban-rpc <url>`         | Soroban RPC endpoint for `--check-contracts` (defaults from `NETWORK_PASSPHRASE`)                                                   |
-| `--mock-fixtures <dir>`       | Serve network checks from recorded JSON fixtures under `<dir>`, never the network                                                   |
-| `--webhook-slack <url>`       | POST a Slack Block Kit card with the run summary                                                                                    |
-| `--webhook-discord <url>`     | POST a Discord embed with the run summary                                                                                           |
-| `--off <rule>`                | Disable a rule (repeatable)                                                                                                         |
-| `--error <rule>`              | Raise a rule to error (repeatable)                                                                                                  |
-| `--warn <rule>`               | Lower a rule to warning (repeatable)                                                                                                |
-| `--preset <name>`             | Start from a role's rule bundle: `validator`, `anchor-sep24`, or `issuer`                                                           |
-| `--rules-dir <dir>`           | Load rule plugins from a directory of `.js`/`.mjs`/`.cjs` modules (repeatable)                                                      |
-| `--plugin <spec>`             | Load a rule plugin from a module path or an installed package name (repeatable)                                                     |
-| `-q, --quiet`                 | Show errors only                                                                                                                    |
-| `--show-help-urls`            | Print the spec link for each finding                                                                                                |
-| `--list-rules`                | Print every rule and exit                                                                                                           |
-| `--completion <shell>`        | Print a `bash`, `zsh`, or `fish` completion script and exit                                                                         |
-| `--no-suggestions`            | Hide diagnostic suggestions in the output                                                                                           |
-| `--color`                     | Force colour on, overriding `NO_COLOR`                                                                                              |
-| `--no-color`                  | Force colour off                                                                                                                    |
-| `-w, --watch`                 | Watch files and re-run on changes                                                                                                   |
-| `-i, --interactive`           | Full-screen dashboard to walk the findings (falls back to text)                                                                     |
-| `--lsp`                       | Run as a Language Server on stdio (diagnostics, quick-fixes, hover)                                                                 |
-| `--sort-keys`                 | Rewrite files into canonical SEP-1 key order; a comment moves with the key it annotates                                             |
-| `--dry-run`                   | With `--sort-keys`, print the diff instead of writing and exit 1 if a file is not already canonical                                 |
-| `--graph <fmt>`               | Generate architecture diagram: `mermaid` or `dot`                                                                                   |
-| `--graph-contracts`           | Include Soroban contracts in diagram                                                                                                |
-| `--graph-validators`          | Include validators in diagram                                                                                                       |
-| `--graph-color`               | Color nodes by protocol type                                                                                                        |
-| `--policy <file>`             | Evaluate enterprise policy file (JSON or YAML)                                                                                      |
-| `--export-ap-config`          | Export Anchor Platform YAML config to stdout                                                                                        |
-| `--generate-openapi <file>`   | Generate an OpenAPI 3.1 spec (json or yaml extension)                                                                               |
-| `--badge-svg <file>`          | Generate an SVG compliance badge                                                                                                    |
-| `--badge-json <file>`         | Generate a Shields.io JSON endpoint                                                                                                 |
-| `--json-schema`               | Print a JSON Schema (Draft 2020-12) for stellar.toml to stdout                                                                      |
+| Flag                          | Effect                                                                                                                                         |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-d, --domain <d>`            | Serving domain. Enables CORS, content-type, TLS, and `ORG_URL` checks                                                                          |
+| `-f, --format <fmt>`          | `text` (default), `json`, `ndjson`, `sarif`, `github`, `junit`, `html`, `checkstyle`, `markdown`, `syslog` (RFC 5424), `journald` (JSON lines) |
+| `--strict`                    | Treat warnings as errors                                                                                                                       |
+| `--max-warnings <n>`          | Fail if warnings exceed `n`                                                                                                                    |
+| `-f csv`                      | RFC 4180 CSV that is safe to open in Excel; see [CSV exports](#csv-exports-for-spreadsheets)                                                   |
+| `--columns <list>`            | With `-f csv`: columns to write, in order, such as `file,line,severity,rule,message`                                                           |
+| `--csv-table <name>`          | With `-f csv`: `diagnostics` (default), `assets`, or `validators`                                                                              |
+| `--csv-bom`                   | With `-f csv`: start with a UTF-8 byte order mark, which Excel needs                                                                           |
+| `--template <file\|name>`     | Render each report with a Mustache template; see [custom report templates](#custom-report-templates)                                           |
+| `--check-network`             | Verify accounts, CORS pre-flight responses, `HORIZON_URL`, SEP-8 flags, `ANCHOR_QUOTE_SERVER`, and SEP-6 `/info` online                        |
+| `--verify-sep10`              | Verify SEP-10 nonce uniqueness and replay resistance (requires `--check-network`)                                                              |
+| `--audit-quotes`              | Book an ANCHOR_QUOTE_SERVER SEP-38 quote and execute it on TRANSFER_SERVER (requires `--check-network`)                                        |
+| `--audit-unicode-security`    | Detect bidi overrides, invisible characters, Cyrillic/Greek homoglyphs, and bad language tags in string values                                 |
+| `--audit-consumer-protection` | Verify `ORG_COMPLAINTS_EMAIL`, `ORG_DISPUTE_RESOLUTION_URL`, `ORG_JURISDICTION`, `ORG_LICENSES` and print a scorecard                          |
+| `--audit-sep30-recovery`      | Verify `RECOVERY_SERVER` and recovery signing keys; with `--check-network` probe `/accounts/{address}` for unauthenticated recovery            |
+| `--verify-promotions`         | Compare promotional fee claims with SEP-38 `/price` fees (also `verify-promotions --domain <domain>`)                                          |
+| `--audit-sep38-spreads`       | Compare SEP-38 indicative and firm quote rates across small, medium and large tiers, and verify quote expiry handling                          |
+| `--verify-federation-srv`     | Check `_stellar-federation._tcp.<domain>` SRV records against `FEDERATION_SERVER` (use with `--domain`)                                        |
+| `--audit-esg-disclosures`     | Verify `DOCUMENTATION.ORG_ESG` disclosures and attestation signature, and print a sustainability rating                                        |
+| `--audit-sep24-security`      | Validate CSP, framing, HSTS, referrer policy, mixed content and SRI on SEP-24 interactive webviews (also a subcommand)                         |
+| `--audit-caa`                 | Check DNS CAA records on `--domain` and its parent zones for `issue`, `issuewild` and `iodef`                                                  |
+| `--verify-security-txt`       | Validate `/.well-known/security.txt` against RFC 9116 (also `verify-security-txt --domain <domain>`)                                           |
+| `--audit-ip-spoofing`         | Probe SEP endpoints with spoofed client IP headers for rate-limit bypass (requires `--check-network`)                                          |
+| `--audit-btc-reserves`        | Validate BTC `collateral_addresses`; with `--check-network` reconcile 6-conf UTXOs with supply                                                 |
+| `--audit-opentelemetry`       | Probe SEP-6, SEP-24, SEP-31 and SEP-38 `/info` endpoints with W3C Trace Context headers and inspect response correlation evidence              |
+| `--audit-kyc-fsm`             | Audit SEP-12 customer status state machines for stuck or circular onboarding (use with `--domain`)                                             |
+| `--audit-cors`                | Probe every declared endpoint for wildcard-plus-credentials and unvalidated `Origin` CORS policies (OWASP)                                     |
+| `--audit-asset-security`      | Scan linked logos, images and attestations for Content-Type confusion, missing `nosniff` and SVG script vectors                                |
+| `--audit-clickjacking`        | Read `Content-Security-Policy: frame-ancestors` and `X-Frame-Options` on every interactive endpoint                                            |
+| `--crawl-peers`               | Discover validator peers with overlay `GET_PEERS` messages (requires `--check-network`)                                                        |
+| `--verify-dnssec`             | Compare A/AAAA answers across Cloudflare, Google, and Quad9 DoH resolvers (requires `--check-network`)                                         |
+| `--audit-dns-takeover`        | Query CNAME/NS for every referenced domain and flag dangling pointers to claimable cloud resources                                             |
+| `--audit-secrets`             | Halt with exit 1 on leaked Stellar seeds, cloud keys, tokens or PEM blocks; all output is redacted                                             |
+| `--audit-ssrf`                | Flag advertised URLs resolving to private, loopback, link-local or multicast IPs, including DNS rebinding                                      |
+| `--follow-links`              | Fetch and lint the `toml` pointers in `CURRENCIES` (implied by `--domain`)                                                                     |
+| `--check-contracts`           | Verify Soroban contract/WASM TTL and the SEP-45 auth interface online                                                                          |
+| `--soroban-rpc <url>`         | Soroban RPC endpoint for `--check-contracts` (defaults from `NETWORK_PASSPHRASE`)                                                              |
+| `--mock-fixtures <dir>`       | Serve network checks from recorded JSON fixtures under `<dir>`, never the network                                                              |
+| `--webhook-slack <url>`       | POST a Slack Block Kit card with the run summary                                                                                               |
+| `--webhook-discord <url>`     | POST a Discord embed with the run summary                                                                                                      |
+| `--off <rule>`                | Disable a rule (repeatable)                                                                                                                    |
+| `--error <rule>`              | Raise a rule to error (repeatable)                                                                                                             |
+| `--warn <rule>`               | Lower a rule to warning (repeatable)                                                                                                           |
+| `--preset <name>`             | Start from a role's rule bundle: `validator`, `anchor-sep24`, or `issuer`                                                                      |
+| `--rules-dir <dir>`           | Load rule plugins from a directory of `.js`/`.mjs`/`.cjs` modules (repeatable)                                                                 |
+| `--plugin <spec>`             | Load a rule plugin from a module path or an installed package name (repeatable)                                                                |
+| `-q, --quiet`                 | Show errors only                                                                                                                               |
+| `--show-help-urls`            | Print the spec link for each finding                                                                                                           |
+| `--list-rules`                | Print every rule and exit                                                                                                                      |
+| `--completion <shell>`        | Print a `bash`, `zsh`, or `fish` completion script and exit                                                                                    |
+| `--no-suggestions`            | Hide diagnostic suggestions in the output                                                                                                      |
+| `--color`                     | Force colour on, overriding `NO_COLOR`                                                                                                         |
+| `--no-color`                  | Force colour off                                                                                                                               |
+| `-w, --watch`                 | Watch files and re-run on changes                                                                                                              |
+| `-i, --interactive`           | Full-screen dashboard to walk the findings (falls back to text)                                                                                |
+| `--lsp`                       | Run as a Language Server on stdio (diagnostics, quick-fixes, hover)                                                                            |
+| `--sort-keys`                 | Rewrite files into canonical SEP-1 key order; a comment moves with the key it annotates                                                        |
+| `--dry-run`                   | With `--sort-keys`, print the diff instead of writing and exit 1 if a file is not already canonical                                            |
+| `--graph <fmt>`               | Generate architecture diagram: `mermaid` or `dot`                                                                                              |
+| `--graph-contracts`           | Include Soroban contracts in diagram                                                                                                           |
+| `--graph-validators`          | Include validators in diagram                                                                                                                  |
+| `--graph-color`               | Color nodes by protocol type                                                                                                                   |
+| `--policy <file>`             | Evaluate enterprise policy file (JSON or YAML)                                                                                                 |
+| `--export-ap-config`          | Export Anchor Platform YAML config to stdout                                                                                                   |
+| `--generate-openapi <file>`   | Generate an OpenAPI 3.1 spec (json or yaml extension)                                                                                          |
+| `--badge-svg <file>`          | Generate an SVG compliance badge                                                                                                               |
+| `--badge-json <file>`         | Generate a Shields.io JSON endpoint                                                                                                            |
+| `--json-schema`               | Print a JSON Schema (Draft 2020-12) for stellar.toml to stdout                                                                                 |
 
 Every flag above takes precedence over the [configuration file](#configuration-file), and
 `--preset` — being a flag — takes precedence over it too.
+
+### Horizon verification commands
+
+```bash
+# Compare getFeeStats / getVersionInfo across Soroban RPC providers
+stellar-toml-lint audit-rpc-feestats --urls https://rpc-a.example,https://rpc-b.example --format md
+
+# Watch privileged account effects (use --once for cron/CI)
+stellar-toml-lint watch-effects --domain example.com --once --cursor-file .effects-cursor.json
+
+# Provision a guarded Testnet or Futurenet sandbox account
+stellar-toml-lint sandbox provision --network testnet --set-home-domain sandbox.example.com
+
+# Verify a history archive ledger header hash chain
+stellar-toml-lint verify-ledger-chain --file ledger-001.xdr.gz
+```
+
+### Classic operation audits
+
+Four commands check classic Stellar operations, signers and HTLCs before anyone signs it.
+None of them signs or submits anything.
+
+```bash
+# Can this account be merged yet? What has to be cleared first?
+stellar-toml-lint simulate-merge --source G... --dest G... [--ledger <n>] [--format text|json]
+# What would this BumpSequenceOp do to the account and to its pre-signed envelopes?
+stellar-toml-lint audit-bump-seq --current-seq <n> --bump-to <m> [--envelopes <glob|dir>]
+# Are this HTLC's preimage, timeouts and escrow account lock safe?
+stellar-toml-lint verify-htlc --claim-xdr <xdr> --refund-xdr <xdr> [--preimage-hex <hex>]
+# Are any PreAuthTx (T...) signers dead state locking base reserve?
+stellar-toml-lint audit-preauth --account G... [--tx-dir <dir>] [--snapshot <file>]
+```
+
+**`simulate-merge`** reads the source and destination from Horizon (`--horizon <url>`, default
+the public network) or from JSON snapshots of a Horizon account (`--source-snapshot <file>`,
+`--dest-snapshot <file>`; a destination snapshot of `null` means "does not exist"). It names every
+blocker with the Horizon result code the network would return, and prints an ordered plan of the
+operations that clear them before the final merge:
+
+| Blocker                                                                                          | Result code          |
+| ------------------------------------------------------------------------------------------------ | -------------------- |
+| destination is the source                                                                        | `op_malformed`       |
+| destination does not exist                                                                       | `op_no_account`      |
+| `AUTH_IMMUTABLE` set on the source (can never be cleared)                                        | `op_immutable_set`   |
+| trustlines (with or without a balance), pool shares, open offers, data entries, extra signers    | `op_has_sub_entries` |
+| source sequence at or past `ledger << 32` (needs `--ledger`)                                     | `op_seqnum_too_far`  |
+| merged balance would overflow the destination                                                    | `op_dest_full`       |
+| the source still sponsors entries, including claimable balances                                  | `op_is_sponsor`      |
+| destination can never sign again (blackholed account); the network allows it, the audit does not | `policy`             |
+
+The plan is deterministic: offers, then pool withdrawals, payments of remaining balances,
+trustline removal, data entries, signers, sponsorships, then `AccountMerge`. Exit code `0` means
+the merge would succeed now, `1` that it would not, `2` a usage error or an unreadable account.
+Without an offers list in the snapshot the number of offers is derived from `subentry_count`, and
+the report says so.
+
+**`audit-bump-seq`** compares `--bump-to` with `--current-seq` using 64-bit integers only. A bump
+that is not above the transaction's own sequence (`current + 1`) is a no-op or a backward bump
+and is an error; a bump to `INT64_MAX` is an error because the account could never submit
+another transaction, and one that leaves less than `--warn-headroom` (default 2^40) sequence
+numbers is a warning. With `--envelopes` (a file, a directory or a glob of base64
+`TransactionEnvelope` XDR, one per line or as a JSON array) every envelope for the account
+(`--account`, inferred when they all share one) is classified against the account's sequence
+`after = max(bumpTo, current + 1)`:
+
+| Result           | Envelope sequence | Meaning                                                                                                               |
+| ---------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `invalidated`    | below `after`     | can never apply                                                                                                       |
+| `exact-boundary` | equal to `after`  | invalidated, by exactly one: check it is intended                                                                     |
+| `preserved`      | above `after`     | stays queued; `applicableNow` says whether it could be submitted immediately (`minSeqNum` preconditions are honoured) |
+
+Use `--network public|testnet|futurenet|<passphrase>` so the envelope hashes match your network.
+Exit code `1` when any finding is an error.
+
+**`verify-htlc`** checks a hash-locked (`X...`) HTLC claim/refund pair. It validates the `X...`
+signer, enforces a preimage of at least 32 bytes, and compares `sha256(preimage)` with the signer
+(`--preimage-hex <hex>` or `--preimage-file <file>`). It asserts the timeout ordering
+`T_refund_initiator > T_refund_responder + 3600s` (pass `--responder-refund-file <file>` for the
+responder chain refund, otherwise the claim envelope's `maxTime` is the responder cutoff) and flags
+margins below one hour. With `--account-snapshot <file>` and `--refund-signer <G...>` it also
+checks that the escrow master key weight is `0`, that the hash signer and refund signer each reach
+the medium threshold, and that no other single signer can extract funds alone.
+
+**`audit-preauth`** reads an account from `--snapshot <file>` or Horizon (`--horizon <url>`,
+default the public network) and inspects every `T...` (`PreAuthTx`) signer. `--tx-dir <dir>` (or
+`--tx-file <file>`) supplies pre-signed envelopes; each signer is matched by its transaction hash
+for the selected network and classified as `valid`, `queued`, `not-yet-valid`, `invalidated`
+(sequence passed), `expired`, `wrong-network`, `wrong-account` or `orphaned`. Dead signers each
+lock one base reserve (0.5 XLM by default, `--base-reserve <xlm>`), which the report totals, and
+the report recommends the `SetOptionsOp` that removes each dead signer (weight `0`).
+
+### Soroban DeFi and wallet verifiers
+
+`verify-sep5` runs fully offline: it implements BIP-39 PBKDF2-HMAC-SHA512 seed expansion with
+NFKD normalization and SLIP-0010 Ed25519 hardened derivation in pure TypeScript, enforces the
+hardened-only `m/44'/148'/i'` layout (rejecting non-hardened and wrong coin-type paths), and
+`--self-test` checks all five official SEP-5 vectors (12-, 15- and 24-word mnemonics, plus a
+passphrased vector). The CLI refuses a mnemonic passed as `--mnemonic` unless
+`--test-vector-only` is set; use `--mnemonic-file` or stdin instead, and only `G...` public keys
+are ever printed — never the seed or a secret key.
+
+`verify-sep40` inspects the contract's `contractspecv0` section for the seven SEP-40 functions
+(`base`, `assets`, `decimals`, `resolution`, `price`, `prices`, `lastprice`), the `PriceData`
+struct and the `Asset` union (`Stellar(Address)` / `Other(Symbol)`). It simulates the read-only
+calls through Soroban RPC (`--rpc-url <url>`, or `--fixture <file>` with `wasmBase64` and `feed`
+for an offline run) and flags stale, future, misaligned, zero or negative prices, non-monotonic
+history, and TWAPs outside the record range. Exit code `1` on any error.
+
+The remaining commands in this section read local JSON or WASM files only; they never contact the network.
+
+```bash
+# Check a WebAuthn passkey assertion before __check_auth hands it to secp256r1_verify:
+# rpIdHash, User Present / User Verified flags, origin, challenge binding to the
+# Soroban signature_payload, low-S form and the P-256 signature itself
+stellar-toml-lint verify-passkey --assertion assertion.json --domain wallet.example.com
+
+# Verify SEP-5 BIP-39 / SLIP-0010 derivation paths and the official SEP-5 test vectors
+stellar-toml-lint verify-sep5 --self-test
+stellar-toml-lint verify-sep5 --path "m/44'/148'/0'" --mnemonic-file mnemonic.txt
+
+# Validate a SEP-40 Soroban price-oracle contract spec, simulated feed, freshness and TWAP
+stellar-toml-lint verify-sep40 --contract-id C... --rpc-url https://soroban-testnet.stellar.org
+
+# Price BLS12-381 host calls (Protocol 22, CAP-0059) against the per-transaction CPU and memory
+# limits: a Groth16 verifier with 5 public inputs, or explicit MSM and pairing sizes. --params
+# takes a JSON file with costParams, limits and overheadMarginBps overrides for newer networks
+stellar-toml-lint estimate-bls-budget --groth16-inputs 5 --wasm verifier.wasm
+stellar-toml-lint estimate-bls-budget --msm-g1 16 --pairings 4 --params mainnet-costs.json --json
+```
+
+### Supply-chain commands
+
+```bash
+# Check the SPDX license of every installed npm package
+stellar-toml-lint audit-licenses --policy apache2-compatible --omit-dev
+
+# Pack an air-gapped audit bundle, then verify and lint it with the network blocked
+stellar-toml-lint bundle create --toml stellar.toml --out audit.stlbundle.json.gz
+stellar-toml-lint bundle verify --in audit.stlbundle.json.gz --expect-digest <sha256>
+
+# Require authorized signatures on every commit that touches stellar.toml
+stellar-toml-lint audit-git-sigs --range origin/main..HEAD --allowed-keys .github/allowed_signers
+
+# Audit the cloud trust policy that lets CI deploy, optionally against a sample token
+stellar-toml-lint audit-oidc-policy --policy trust-policy.json --token-file token.jwt
+
+# Flag asset icons that are near-identical copies of an official asset icon but issued by another key
+stellar-toml-lint audit-icon-clones --image icons/usdc.png --issuer GABC... --catalog icon-hashes.json
+
+# Verify a minisign-signed release manifest and stream-hash the target binary against it
+stellar-toml-lint verify-release --sums SHA256SUMS.txt --sig SHA256SUMS.txt.minisig --pubkey RW... --file stellar-toml-lint-linux-x64
+```
+
+Each command takes `--format json` and exits `0` on success, `1` on findings, and `2` on bad usage.
+
+- **`audit-licenses`** takes `permissive`, `apache2-compatible`, or a JSON file with `allow`,
+  `review`, and `deny` lists of SPDX ids (a trailing `*` matches a prefix), `unlisted` and `unknown`
+  verdicts, and `waivers` that map a package to the reason it was cleared. Licenses marked `review`
+  fail only under `--strict`.
+- **`bundle`** produces the same bytes for the same inputs. The manifest detects corruption, but
+  anyone who can edit a bundle can also rebuild it, so send the printed digest separately and pass it
+  to `--expect-digest`. `--fixtures` takes a `--mock-fixtures` directory, `--har` a browser capture,
+  and `--include` any other file, such as an ISO code table. Catalog snapshots older than 30 days
+  draw a warning (`--max-age-days`).
+- **`audit-git-sigs`** reads full GPG fingerprints and OpenSSH `allowed_signers` lines from one file.
+  Besides `stellar.toml` it covers `.stellartomlrc.json`, `allowed_signers`, `CODEOWNERS`, and the
+  allowlist itself; add more with `--path`. In a pull request, take the allowlist from the base
+  branch, not from the branch under review. GPG keys must be trusted in the local keyring.
+- **`audit-oidc-policy`** reads AWS role trust policies, GCP workload identity pool providers, and
+  Azure federated identity credentials, as JSON or YAML. It checks claims but does not verify the
+  token's signature. Prefer `--token-file` to `--token`, which leaves the token in shell history.
+- **`audit-icon-clones`** decodes a PNG icon in pure TypeScript, computes a 64-bit perceptual dHash,
+  and flags near-identical copies (Hamming distance ≤ 8) of official asset icons unless the supplied
+  issuer matches the official issuer. Use `--catalog` to supply or override the official hash catalog.
+- **`verify-release`** verifies a minisign detached signature over a GNU `SHA256SUMS.txt` manifest
+  (Ed25519 legacy or BLAKE2b-512 prehashed), checks the trusted comment signature, parses the
+  manifest, stream-hashes the target binary with constant memory, and compares SHA-256 digests using
+  `crypto.timingSafeEqual`.
 
 ### OpenTelemetry trace context audit
 
@@ -836,6 +1086,60 @@ To route them into the Security tab instead:
     sarif_file: stellar-toml.sarif
 ```
 
+### Multi-environment matrix workflow
+
+Anchors that publish one `stellar.toml` per tenant (development, staging,
+testnet, production) can generate a complete workflow instead of writing one:
+
+```sh
+stellar-toml-lint init-ci --matrix testnet,public
+# writes .github/workflows/stellar-toml-lint-matrix.yml
+```
+
+By default it validates `environments/<env>/stellar.toml`. Change that with
+`--file-pattern 'tenants/{environment}/.well-known/stellar.toml'`, or override
+one tenant with `--file public=public/.well-known/stellar.toml`. Each cell of
+the environment × Node.js matrix (`--node 20,22` by default):
+
+- lints the tenant's file. On `testnet` and `public` it also runs
+  `--check-network` (link reachability, TLS, Horizon). Force it on or off with
+  `--check-network` / `--no-check-network`.
+- **checks network isolation**: the file's `NETWORK_PASSPHRASE` and well-known
+  `HORIZON_URL` must belong to that environment's network, and the production
+  file must not point at `localhost`, private IPs or `staging`/`dev`/`qa` hosts.
+  These findings use `ci/*` rule ids.
+- uploads **SARIF** to code scanning under the `stellar-toml-lint/<env>`
+  category, so each tenant's alerts stay separate.
+- caches the tool install and fetched **remote assets** (logos, JSON schemas,
+  IPFS content) with `actions/cache`, so warm runs finish in seconds.
+
+A final job posts one **scorecard comment** on the pull request: a per-environment
+table with a 0–100 score, counts, and network-isolation status. It edits that
+comment in place on later pushes instead of adding new ones.
+
+The generated workflow follows GitHub's hardening guidance:
+
+- every action is pinned to a full commit SHA, with a version comment Dependabot
+  can bump;
+- the default token has `permissions: {}`, and each job grants only the scopes
+  it needs;
+- checkout uses `persist-credentials: false`, and the tool installs with
+  `--ignore-scripts`;
+- matrix and event values reach scripts only through `env`;
+- the commenting job never checks out PR code;
+- fork PRs skip the steps that need a write token.
+
+`--no-sarif`, `--no-pr-comment`, `--no-cache` and `--strict` adjust it, and
+`--stdout` prints the workflow instead of writing it. The building blocks are
+also commands:
+
+- `ci-report` turns one cell's linter JSON into SARIF, a markdown fragment and a
+  JSON report.
+- `ci-scorecard` combines those reports into the comment.
+
+Setting `STELLAR_TOML_LINT_ASSET_CACHE=<dir>` enables the asset cache for any
+run.
+
 ### Azure DevOps
 
 Copy [`templates/azure-pipelines.yml`](templates/azure-pipelines.yml) into your repository and
@@ -944,6 +1248,64 @@ Each linted file becomes one `<file>` element and each diagnostic an `<error>` c
 `column`, `severity`, `message`, and `source` — the rule id, so a dashboard can group, baseline, or
 suppress findings the way it would a Checkstyle check. Severity maps straight across (`error`,
 `warning`, `info`). Lint one file per report, as with the other machine-readable formats.
+
+### CSV exports for spreadsheets
+
+`--format csv` writes RFC 4180 CSV (CRLF line ends, fields with commas, quotes or line breaks
+quoted, embedded quotes doubled) that is safe to open in Excel or Google Sheets. Several files
+produce one table with a single header row and a `file` column.
+
+```bash
+stellar-toml-lint --format csv --columns file,line,severity,rule,message configs/*.toml > findings.csv
+stellar-toml-lint --format csv --csv-table assets --csv-bom stellar.toml > assets.csv
+```
+
+- `--csv-table diagnostics` (default), `assets` (one row per currency, with the findings that
+  name it) or `validators` (a compliance matrix with a `compliant` column).
+- `--columns a,b,c` picks and orders columns; an unknown or repeated column is a usage error
+  that lists the valid ones.
+- `--csv-bom` starts the file with a UTF-8 byte order mark, which Excel needs to read UTF-8.
+
+Values in a `stellar.toml` are written by whoever runs the anchor, so a cell that starts with
+`=`, `+`, `-`, `@`, a tab or a carriage return would be run as a formula when the file is opened
+(CSV formula injection). Every such text cell is prefixed with a single quote, which spreadsheets
+show as plain text; numbers and booleans are written from their typed value and are not changed.
+
+### Custom report templates
+
+`--template <file|name>` renders each report with a logic-less Mustache template, for formats the
+linter does not ship (Confluence, AsciiDoc, LaTeX, a branded email). `name` is one of the built-in
+templates `asciidoc`, `confluence` or `slack`; a file with that name wins.
+
+```bash
+stellar-toml-lint --template report.mustache stellar.toml > report.html
+stellar-toml-lint --template confluence --strict public/.well-known/stellar.toml
+```
+
+| Syntax                    | Meaning                                                           |
+| ------------------------- | ----------------------------------------------------------------- |
+| `{{name}}`                | value, HTML/XML-escaped (`& < > " '`)                             |
+| `{{{name}}}`, `{{&name}}` | value, not escaped                                                |
+| `{{a.b.c}}`, `{{.}}`      | dotted path; the current item of a loop                           |
+| `{{#name}}...{{/name}}`   | repeats for a list, renders once for any other truthy value       |
+| `{{^name}}...{{/name}}`   | renders when `name` is false, missing, `0`, `""` or an empty list |
+| `{{! comment }}`          | dropped                                                           |
+
+A section, inverted section, close or comment tag alone on a line leaves no blank line. Partials
+and delimiter changes are not supported and are rejected. The built-in templates escape for their
+own format (for example `|` in table cells).
+
+Data available to a template: `file`, `domain`, `version`, `ok`, `summary` (`errors`, `warnings`,
+`infos`, `total`), `hasFindings`, `hasErrors`, `hasWarnings`, the lists `diagnostics`, `errors`,
+`warnings` and `infos` (each item has `index`, `rule`, `severity`, `category`, `message`, `path`,
+`line`, `column`, `location`, `suggestion`, `helpUri`, `isError`, `isWarning`, `isInfo`), and the
+`currencies` and `validators` of the document (scalar fields only).
+
+The engine is pure TypeScript with no dependencies and runs templates in a sandbox: no `eval`, no
+`new Function`, nothing is ever called, only own properties are read (a template naming
+`__proto__`, `constructor` or `prototype` is rejected), and section depth (32), loop iterations
+(100,000), template size (1 MB) and output size (5 MB) are capped. A syntax error is a usage error
+(exit `2`) that names the line and column of the tag, before any file is linted.
 
 ### GitHub step summaries
 
@@ -1054,6 +1416,22 @@ the same JSON envelope with `"status": "error"`.
 Exit codes for CI: `0` in sync, `1` drift detected, `2` the check could not run (timeout, HTTP
 error, missing file, invalid TOML). `--timeout <ms>` defaults to 10000.
 
+### Kubernetes ingress and cert-manager audit
+
+`--audit-k8s-manifests <path>` audits Kubernetes YAML for the failure modes that make TLS
+certificates expire or silently stop renewing. The path may be one manifest or a directory,
+which is walked recursively for `.yaml`/`.yml` files.
+
+```sh
+stellar-toml-lint --audit-k8s-manifests deploy/
+```
+
+The auditor reads `Ingress`, `Certificate`, `Issuer`, and `ClusterIssuer` resources. It reports
+missing or mismatched `secretName` references, certificates with no usable issuer, ACME HTTP-01
+ingresses that do not route `/.well-known/acme-challenge`, disabled or missing renewal, expired
+or near-expiry certificates, and ingress TLS hosts that do not cover the declared hosts. Findings
+use `gitops/*` rule ids.
+
 ### Telemetry and SLA tooling
 
 Four subcommands audit how a live anchor behaves operationally. Every network probe is a
@@ -1091,6 +1469,31 @@ stellar-toml-lint calculate-uptime --log-file health.csv --format markdown \
   column names (`timestamp`/`time`/`ts`, `status`/`up`/`ok`/HTTP code, optional `service`).
   Availability is time-weighted and truncated, never rounded up, so 99.989% is never reported as
   99.99%.
+
+## Compliance disclosure audits
+
+Four opt-in commands audit anchor disclosures and liability evidence without changing ordinary
+SEP-1 lint results:
+
+```bash
+stellar-toml-lint audit-data-residency --domain anchor.example
+stellar-toml-lint verify-redemption-sla --file schedule.json --at 2026-06-01T12:00:00Z
+stellar-toml-lint audit-sanctions-cadence --file screening-policy.json
+stellar-toml-lint pol build --liabilities liabilities.json --signing-key auditor-private.pem
+stellar-toml-lint pol verify --receipt customer.json --public-key trusted-auditor.pem --reserves totals.json
+```
+
+All commands produce JSON and return 0 for a passing audit, 1 for findings or incomplete evidence,
+and 2 for usage or I/O errors. The residency audit resolves every KYC endpoint IP and uses IP country
+evidence; provide `--geoip ip-country-map.json` to use your own database instead of the default
+`https://ipwho.is/<ip>` lookup. Endpoint geolocation does not establish where customer records are
+stored. Merkle receipts require a separately trusted auditor key and independent bank/Horizon totals.
+
+See [compliance audit schemas and examples](docs/compliance-audits.md) for disclosure fields,
+calendar/DST semantics, offline use, cryptographic encodings, and evidence limitations. The classes
+`DataResidencyAuditor`, `MerkleSumLiabilityEngine`, `RedemptionSlaCalendarValidator`, and
+`SanctionsRefreshCadenceChecker` are also exported by the Node API. No new runtime dependencies are
+required.
 
 ## Programmatic API
 
@@ -1180,7 +1583,8 @@ interface Diagnostic {
     | 'network'
     | 'security'
     | 'policy'
-    | 'sep12';
+    | 'sep12'
+    | 'gitops';
   message: string;
   path?: string; // 'CURRENCIES[1].issuer'
   position?: { line: number; column: number };
@@ -1188,6 +1592,21 @@ interface Diagnostic {
   suggestion?: string;
 }
 ```
+
+## Bun and other languages
+
+**Bun.** `bunx stellar-toml-lint` works, and CI runs the core API, CST formatting and CLI exit
+codes under Bun on every change (`scripts/bun-smoke-test.mjs`). `stellar-toml-lint
+audit-bun-compat` checks a package's `exports` and Node built-in usage against Bun's compatibility
+matrix, and `node scripts/build-bun-binary.mjs` compiles single-file executables for linux-x64,
+darwin-arm64 and windows-x64 with `bun build --compile`, reporting size and startup latency.
+
+**Python, Go and Rust.** [`bindings/`](bindings/ABI.md) holds native packages that host a
+`stellar-toml-lint` WASI module in-process — Python via Wasmtime, Go via the pure-Go wazero runtime
+(no cgo), Rust via Wasmtime — so anchors and Soroban projects can lint without Node.js. They speak
+the JSON protocol in [`bindings/ABI.md`](bindings/ABI.md); producing the `.wasm` module itself is not
+part of this repository's build yet. Their types are checked against `src/types.ts` by the test
+suite, so they cannot drift.
 
 ## What it checks
 
@@ -1333,17 +1752,133 @@ node with no peers emits `overlay/isolated-node-zero-peers` (error); a node with
 peers emits `overlay/low-peer-count` (warning). The raw TCP transport is skipped in
 `--mock-fixtures` mode, which remains a no-network mode.
 
+**Tier-1 quorum alignment** (`--verify-tier1-alignment`) — reads the quorum configuration from
+the linted file, either an explicit `[QUORUM_SET]` (`THRESHOLD_PERCENT`, `VALIDATORS` as `G...` keys
+or `$NAME` references, nested `[QUORUM_SET.<name>]` inner sets) or stellar-core's automatic quorum
+from `QUALITY`-rated `[[VALIDATORS]]` / `[[HOME_DOMAINS]]`, and cross-references it against a catalog
+of Tier-1 organizations (SDF, SatoshiPay, LOBSTR, PublicNode, Blockdaemon, Franklin Templeton). It
+reports, with a bar per organization, how much of each Tier-1 organization and each quorum set is
+present, and computes the fewest Tier-1 organizations that must agree before the slice is satisfied
+(assuming every non-Tier-1 validator in it cooperates):
+
+| Rule                                 | Severity | When                                                                                                      |
+| ------------------------------------ | -------- | --------------------------------------------------------------------------------------------------------- |
+| `overlay/tier1-independent-quorum`   | error    | The slice can agree with no Tier-1 organization at all                                                    |
+| `overlay/tier1-split-quorum`         | error    | The Tier-1 organizations needed cannot be guaranteed to overlap a core quorum (two thirds of the catalog) |
+| `overlay/tier1-narrow-agreement`     | warning  | A minority of Tier-1 organizations is enough                                                              |
+| `overlay/tier1-low-representation`   | warning  | Fewer than two thirds of Tier-1 organizations appear                                                      |
+| `overlay/tier1-partial-organization` | info     | An organization is listed with less than a majority of its nodes                                          |
+| `overlay/tier1-unverified-validator` | warning  | A key claims a Tier-1 `HOME_DOMAIN` but is not in the catalog (a new node or an impostor)                 |
+| `overlay/tier1-unresolved-validator` | warning  | A quorum entry is neither a valid key nor a known `$NAME`                                                 |
+| `overlay/tier1-threshold-invalid`    | error    | A threshold is out of range or can never be met                                                           |
+| `overlay/tier1-quorum-undeclared`    | info     | No quorum configuration was found                                                                         |
+
+The bundled catalog is a dated snapshot. When Tier-1 membership changes (for example a newly
+registered validator), pass an updated list with `--tier1-catalog <file.json>`; the format is
+described by [`docs/schemas/tier1-catalog.schema.json`](docs/schemas/tier1-catalog.schema.json).
+
+```text
+Tier-1 quorum alignment (catalog 2026-11-23, 6 organizations)
+  quorum source: explicit [QUORUM_SET]
+  ✔ Stellar Development Foundation ███ 3/3
+  ⚠ LOBSTR                         █░░░░ 1/5
+  ✘ SatoshiPay                     ░░░ 0/3
+  ...
+  agreement: needs 2 Tier-1 organization(s) to agree (core quorum: 4)
+  verdict: MISALIGNED
+```
+
 **Overlay cryptography** (used by the peer and session audits) — the auditor validates RFC 5869
 HKDF derivation, big-endian 4-byte message length framing, monotonic sequence numbers, and
 HMAC authentication tags. A malformed frame or replayed sequence emits
 `overlay/invalid-crypto-framing` (error); a failed MAC emits
 `overlay/mac-authentication-failure` (error).
 
+**Peer connection flooding defenses** (`ConnectionFloodingDefenseTester`)
+— checks that an overlay port you operate sheds connection bursts without locking out real peers.
+`ConnectionFloodingDefenseTester` opens a baseline connection and an authenticated overlay `HELLO`
+handshake, then a paced burst of TCP connections, polls until the port accepts again, and repeats the
+handshake and a latency check:
+
+| Rule                                    | Severity | When                                                                                           |
+| --------------------------------------- | -------- | ---------------------------------------------------------------------------------------------- |
+| `overlay/peer-port-unreachable`         | error    | The baseline connection is refused or times out                                                |
+| `overlay/peer-unresponsive-after-burst` | error    | The port stops accepting after the burst and does not recover (crash or descriptor exhaustion) |
+| `overlay/peer-handshake-dropped`        | error    | A handshake that worked before the burst fails after it                                        |
+| `overlay/peer-slow-recovery`            | warning  | Recovery takes longer than 3 s                                                                 |
+| `overlay/peer-latency-degraded`         | warning  | Connect latency rises more than 5× (and above 200 ms)                                          |
+| `overlay/peer-no-throttling-observed`   | info     | Every burst connection was accepted                                                            |
+| `overlay/peer-handshake-unverified`     | info     | The baseline handshake failed, so preservation was not checked                                 |
+
+The tester is deliberately not a load generator and its limits cannot be raised: at most **32**
+connections per burst (default 16), at least **20 ms** between attempts (≤ 50 per second), accepted
+sockets held for at most 2 s, and recovery polled with single connections every 250 ms for at most
+15 s. It reports how many of its own sockets were left open (always 0 unless the platform failed to
+close one). Only run it against nodes you operate.
+
+```text
+Peer defense test core.example.com:11625
+  limits: 16 connections, 50ms apart (<= 20/s), held 250ms
+  baseline: accepted in 31ms, handshake accepted
+  burst: 12/16 accepted, 4 refused, 0 reset, 0 timed out, 0 errors (rejection 25%)
+  throttling: first rejection at attempt 13
+  recovery: accepting again after 512ms (3 poll(s)), latency 33ms, handshake accepted
+  tester sockets left open: 0
+  verdict: PASS
+```
+
 **DNS integrity** (with `--check-network --verify-dnssec`) — A and AAAA answers are queried from
 Cloudflare (`1.1.1.1`), Google (`8.8.8.8`), and Quad9 (`9.9.9.9`) through their DNS-over-HTTPS
 endpoints. Resolver sets are normalized and compared; disagreement emits
 `security/dns-resolver-divergence` (error), while an explicit unauthenticated response emits
 `security/dnssec-not-enabled` (warning).
+
+**Transaction flood propagation and mempool eviction** (`stellar-toml-lint audit-flood-policy --host <host>`)
+— `FloodPropagationVerifier` reads stellar-core's admin `/info` and `/metrics` (port `11626` by
+default, or saved copies via `--info-file` / `--metrics-file`) and checks three things:
+
+- **Propagation metrics**: the flood duplicate-to-unique ratio, the share of `GET_TX_SET` traffic
+  answered with `DONT_HAVE`, banned transactions, and transactions stuck in the oldest pending-age bucket.
+- **Transaction set exchanges** (`--exchanges-file`): recorded `GET_TX_SET` requests and their
+  `TX_SET`, `GENERALIZED_TX_SET`, or `DONT_HAVE` responses, decoded as standard `StellarMessage` XDR.
+  Answered sets are split into fee tiers; `DONT_HAVE` misses, `DONT_HAVE` for hashes that were never
+  requested, and undecodable frames are counted.
+- **Queue behavior under bursts**: a deterministic model of the queue (capacity `maxTxSetSize ×
+TRANSACTION_QUEUE_SIZE_MULTIPLIER`, one pending transaction per account with 10× replace-by-fee,
+  eviction of the cheapest fee-per-operation transactions when full) is driven by a burst across
+  `low`/`medium`/`high`/`priority` fee tiers. By default the burst is 150% of capacity; set it with
+  `--profile low=300,medium=150,high=60,priority=15`. An observed log from a real node
+  (`--submissions-file`, including rejected and evicted transactions) is checked the same way.
+  Nothing is submitted to the network.
+
+| Rule                                                             | Severity | When                                                                         |
+| ---------------------------------------------------------------- | -------- | ---------------------------------------------------------------------------- |
+| `overlay/flood-priority-inversion`                               | error    | A transaction is evicted or rejected while a lower fee-rate one stays queued |
+| `overlay/flood-premature-drop`                                   | error    | A `high`/`priority` transaction is rejected while the queue still has room   |
+| `overlay/flood-dont-have-mismatch`                               | error    | `DONT_HAVE` names a transaction set hash that was never requested            |
+| `overlay/flood-txset-unavailable`                                | warning  | Over 20% of `GET_TX_SET` requests get `DONT_HAVE`                            |
+| `overlay/flood-duplicate-overhead`                               | warning  | More than two duplicate flood messages per unique one                        |
+| `overlay/flood-stale-pending`                                    | warning  | Transactions sit in the oldest pending-age bucket                            |
+| `overlay/flood-malformed-frame`                                  | warning  | An overlay frame is not valid `StellarMessage` XDR                           |
+| `overlay/flood-queue-saturated` / `overlay/flood-queue-pressure` | info     | The burst saturates the queue, or passes 80% of it                           |
+| `overlay/flood-metrics-unavailable`                              | info     | No `/metrics` were available                                                 |
+
+The report states the queue's saturation thresholds (80% pressure, 100% saturation), the submission
+at which the burst saturates it, the entry fee once it is full, per-tier accepted, rejected, evicted
+and retained counts, and a 0–100 mempool health score (`healthy` ≥ 80, `degraded` ≥ 50). Mock
+fixtures for every input live in `test/fixtures/overlay/flood/`.
+
+```text
+Flood propagation and mempool policy
+  queue: 200 ops (pressure at 160, saturation at 200), base fee 100
+  simulated burst: 300 submissions, peak 200/200 ops [####################] 100%
+    saturated at submission 200, entry fee now 101 stroops/op
+    evictions 46, rejections: insufficient-fee 54
+    priority  submitted 15, accepted 15, rejected 0, evicted 0, retained 15
+    fairness: no violations
+  exchanges: 3 GET_TX_SET, 1 answered, 2 DONT_HAVE (1 mismatched), 1 malformed, 5 transactions decoded
+  mempool health: 15/100 (unhealthy)
+```
 
 **DNS takeover and SSRF** (`--audit-dns-takeover`, `--audit-ssrf`) — the takeover audit collects the
 apex domain and every hostname referenced by the file, then queries CNAME and NS records through a
@@ -1443,6 +1978,18 @@ An upgrade function exported without admin protection or authorization checks em
 `soroban/unprotected-upgrade-function` (error), and an upgrade admin account secured by only a single signer
 emits `soroban/single-signer-upgrade-admin` (warning).
 
+Contract initialization is verified from the same `contractspecv0` section. A contract that exports the
+Protocol 23 `__constructor` is initialized atomically inside the deployment operation; one that relies on a
+custom `initialize`/`init` instead is checked against its instance storage and persistent
+initialization-marker keys. A contract with an initializer but no initialization state emits
+`soroban/constructor-uninitialized` (error), because the first caller can claim it; initialization state
+that is not guarded by a single-use boolean flag emits `soroban/constructor-no-replay-protection`
+(warning), because the initializer can be invoked again. Constructor and initializer signatures are
+compared with the file's metadata — `CURRENCIES[].display_decimals` is derived automatically, and admin
+or governance-quorum expectations can be supplied by the caller — with a missing or mistyped parameter
+emitting `soroban/constructor-argument-mismatch` (error). An unreachable RPC, an archived entry, a
+Stellar Asset Contract, or a module without a readable spec stays silent.
+
 Each deployed WASM also gets a static resource estimate, read from the module's sections without
 executing it. A Memory section that reserves more than 10 pages (640 KiB) at instantiation emits
 `soroban/excessive-static-memory-pages` (warning); the message also reports the static heap the
@@ -1507,6 +2054,36 @@ cannot: a root key held by one signer at one threshold emits `keys/single-signer
 `keys/issuer-operational-activity` (warning). Issuer administration (`allow_trust`, `set_options`) is
 not counted as operational traffic. Accounts Horizon cannot serve stay silent. The report prints the
 role graph as a tree, and `--format json` adds the diagnostics.
+
+**Network isolation** (`stellar-toml-lint audit-sep10-isolation --domain <domain>`,
+`src/protocols/sep10Isolation.ts`) — fetches the SEP-10 challenge, parses it under the passphrase the
+file declares, and checks the signature against that network. A challenge that verifies under the
+other network emits `sep10/isolation-challenge-network-mismatch` (error). The audit uses a single
+challenge request and verifies the signature locally.
+
+**Webview security** (`stellar-toml-lint audit-sep24-security --domain <domain> --sep10-token <jwt>`,
+`src/protocols/sep24Security.ts`) — requests each SEP-24 `/transactions/{deposit,withdraw}/interactive`
+endpoint with the session token and inspects the response. A missing CSP
+(`sep24/webview-missing-csp`), an absent or wildcard `frame-ancestors`
+(`sep24/webview-missing-frame-ancestors`, `sep24/webview-wildcard-frame-ancestors`), an
+`X-Frame-Options` value browsers no longer honour (`sep24/webview-weak-frame-options`), HSTS missing
+or with a short maximum age, a permissive `Referrer-Policy`, `http://` subresources on an HTTPS page,
+and a `<script>` without `integrity` all produce findings.
+
+**Refund audit** (`stellar-toml-lint verify-refund --domain <domain> --tx-id <id> --sep10-token <jwt>`,
+`src/protocols/sep24RefundAuditor.ts`) — reads the transaction's `refunds` object from the anchor and
+checks every entry against the SEP-24 schema: `id`, `amount`, `asset`, `fee`, `status`, and a memo
+the deposit can be matched on (`sep24/refund-schema-invalid`). Each refund is then matched against
+Horizon payments on the destination account, so a refund paid in the wrong asset, to the wrong
+account, or with a mismatched memo is reported (`sep24/refund-asset-mismatch`,
+`sep24/refund-destination-mismatch`, `sep24/refund-memo-mismatch`) instead of silently passing.
+
+**Delivery methods** (`stellar-toml-lint verify-delivery-methods --domain <domain>`,
+`src/protocols/sep38Delivery.ts`) — validates the `sell_delivery_methods` and `buy_delivery_methods`
+declared for each SEP-38 asset: every method needs a lowercase identifier and a human description
+(`sep38/delivery-method-invalid`), duplicates are flagged, and a booked `/quote` must itemise the
+selected delivery method in `fee.details` (`sep38/delivery-fee-breakdown-missing`). A quote the server
+refuses to book emits `sep38/delivery-fee-missing` (warning).
 
 **Frame embedding** (with `--audit-clickjacking`, `src/security/clickjackingAuditor.ts`) — the URLs a
 wallet opens in an iframe (SEP-24 interactive endpoints, `KYC_SERVER`, `DIRECT_PAYMENT_SERVER`,
@@ -1827,3 +2404,10 @@ stellar-toml-lint --json-schema > stellar-toml.schema.json
   },
 }
 ```
+
+### Institutional metadata and bank mapping audits
+
+`audit-mica`, `verify-lei`, `verify-iso4217` and `verify-iso20022` provide opt-in
+technical disclosure, exact identifier/currency, and XML reconciliation checks.
+Offline results clearly distinguish unverified live evidence. See the
+[schemas, CLI examples, source references and limits](docs/COMPLIANCE_STANDARDS.md).
