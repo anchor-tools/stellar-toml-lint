@@ -18,6 +18,7 @@ import {
 import {
   assertSemanticRule,
   type PluginContext,
+  type PluginReport,
   type SemanticRule,
 } from '../src/engine/semanticRuleEngine.js';
 import { PluginLoadError, loadPluginRules } from '../src/engine/ruleLoader.js';
@@ -61,7 +62,7 @@ function context(messages: string[]): PluginContext {
     options: {},
     ast: { kind: 'document', path: '', name: '', values: {} },
     locate: () => undefined,
-    report: (finding) => messages.push(finding.message),
+    report: (finding: PluginReport) => messages.push(finding.message),
   } as unknown as PluginContext;
 }
 
