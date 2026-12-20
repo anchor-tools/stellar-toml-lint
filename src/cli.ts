@@ -320,6 +320,9 @@ import {
   ReproducibleBuildVerifier,
   renderReproducibleReport,
 } from './supply-chain/reproducibleBuildVerifier.js';
+  MaintenanceModeVerifier,
+  renderMaintenanceReport,
+} from './resilience/maintenanceModeVerifier.js';
 import {
   renderProvenanceReport,
   verifySlsaProvenance,
@@ -728,6 +731,12 @@ USAGE
   stellar-toml-lint audit-tls --domain <domain> [--format text|json]
   stellar-toml-lint audit-flood-policy --host <host> [--admin-port <port>] [--format text|json]
                                          Audit SSL/TLS renewal and OCSP stapling health
+  stellar-toml-lint audit-maintenance --domain <domain> [--endpoint <url>]...
+                                         [--status-page <url>] [--timeout <ms>]
+                                         [--cors-origin <origin>] [--json]
+                                         Verify SEP maintenance HTTP 503,
+                                         Retry-After, CORS, no-store and
+                                         stellar.toml availability
   stellar-toml-lint audit-key-separation --domain <domain> [--horizon <url>]
                                          [--format text|json]
                                          Map every public key in the file to its roles
@@ -1875,6 +1884,29 @@ async function verifyReproducibleCommand(args: string[]): Promise<number> {
   let localDir: string | undefined;
   let manifestPath: string | undefined;
   let tarballPath: string | undefined;
+const AUDIT_MAINTENANCE_USAGE = `stellar-toml-lint audit-maintenance --domain <domain> [options]
+
+Verify anchor maintenance-mode responses: HTTP 503, RFC 9110 Retry-After,
+Cache-Control: no-store, preserved CORS headers, structured JSON body and
+continued /.well-known/stellar.toml availability.
+
+OPTIONS
+      --domain <domain>      Anchor domain or base URL (required)
+      --endpoint <url>       Maintenance endpoint to probe (repeatable)
+      --status-page <url>    Status page URL to check
+      --timeout <ms>         Per-request timeout in milliseconds (default: 5000)
+      --cors-origin <origin> Expected Access-Control-Allow-Origin value
+      --json                 Print the structured report as JSON
+`;
+
+/** `stellar-toml-lint audit-maintenance --domain <domain>` */
+async function auditMaintenanceCommand(args: string[]): Promise<number> {
+  let domain: string | undefined;
+  const endpoints: string[] = [];
+  let statusPageUrl: string | undefined;
+  let timeoutMs: number | undefined;
+  let corsOrigin: string | undefined;
+
   let json = false;
 
   for (let i = 0; i < args.length; i++) {
@@ -1888,15 +1920,32 @@ async function verifyReproducibleCommand(args: string[]): Promise<number> {
     else if (arg === '--json') json = true;
     else {
       process.stderr.write(`Unknown option ${arg} for verify-reproducible\n`);
+      process.stdout.write(AUDIT_MAINTENANCE_USAGE);
+      return 0;
+    } else if (arg === '--domain') domain = requireValue(args, ++i, arg);
+    else if (arg === '--endpoint') endpoints.push(requireValue(args, ++i, arg));
+    else if (arg === '--status-page') statusPageUrl = requireValue(args, ++i, arg);
+    else if (arg === '--timeout') {
+      const value = Number(requireValue(args, ++i, arg));
+      if (!Number.isInteger(value) || value < 1) {
+        process.stderr.write('--timeout expects a positive integer number of milliseconds.\n');
+        return 2;
+      }
+      timeoutMs = value;
+    } else if (arg === '--cors-origin') corsOrigin = requireValue(args, ++i, arg);
+    else if (arg === '--json') json = true;
+    else {
+      process.stderr.write(`Unknown option ${arg} for audit-maintenance\n`);
+
       return 2;
     }
   }
-
   if (localDir === undefined || (manifestPath === undefined && tarballPath === undefined)) {
     process.stderr.write(VERIFY_REPRODUCIBLE_USAGE);
+  if (domain === undefined) {
+    process.stderr.write(AUDIT_MAINTENANCE_USAGE);
     return 2;
   }
-
   try {
     const options: {
       localDir: string;
@@ -1912,6 +1961,15 @@ async function verifyReproducibleCommand(args: string[]): Promise<number> {
     const report = await verifier.verify();
     process.stdout.write(
       json ? `${JSON.stringify(report, null, 2)}\n` : renderReproducibleReport(report),
+    const verifier = new MaintenanceModeVerifier(fetch, {
+      ...(endpoints.length > 0 ? { endpoints } : {}),
+      ...(statusPageUrl !== undefined ? { statusPageUrl } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(corsOrigin !== undefined ? { corsOrigin } : {}),
+    });
+    const report = await verifier.verify(domain);
+    process.stdout.write(
+      json ? `${JSON.stringify(report, null, 2)}\n` : renderMaintenanceReport(report),
     );
     return report.ok ? 0 : 1;
   } catch (error) {
@@ -4950,6 +5008,7 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'score-diversity') return scoreDiversityCommand(argv.slice(1));
   if (argv[0] === 'trace-scp') return traceScpCommand(argv.slice(1));
   if (argv[0] === 'audit-wasm-simd') return auditWasmSimd(argv.slice(1));
+  if (argv[0] === 'audit-maintenance') return auditMaintenanceCommand(argv.slice(1));
   if (argv[0] === 'audit-bun-compat') return auditBunCompatCommand(argv.slice(1));
   if (argv[0] === 'forensics') return forensicsCommand(argv.slice(1));
   if (argv[0] === 'aggregate-private') return aggregatePrivateCommand(argv.slice(1));
