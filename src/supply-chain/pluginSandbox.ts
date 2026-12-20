@@ -27,7 +27,7 @@
 import { readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
-import { createContext, Script, type Context } from 'node:vm';
+import { createContext, Script } from 'node:vm';
 import { errorMessage, isRecord } from '../protocols/verifierSupport.js';
 import type { AstVisitor, SemanticRule } from '../engine/semanticRuleEngine.js';
 
