@@ -42,6 +42,16 @@ import {
 } from './horizon/rpcFeeVersionTester.js';
 import { AUDIT_COMMANDS, runAuditCommand } from './horizon/auditCommands.js';
 import { assertKnownRule, loadConfig } from './config.js';
+import {
+  IncrementalLintCache,
+  computeContentHash,
+  computeConfigHash,
+  computeMetadataHash,
+  isCacheBypassed,
+  DEFAULT_CACHE_LOCATION,
+  DEFAULT_CACHE_STRATEGY,
+  type CacheStrategy,
+} from './cli/lintCache.js';
 import { loadPluginRules } from './engine/ruleLoader.js';
 import { lint, lintDomain, finalize, followTomlPointers } from './lint.js';
 import { checkNetworkAccounts } from './network-checks.js';
@@ -452,6 +462,11 @@ interface Cli {
   quiet: boolean;
   accessible: boolean;
   accessibleBrief?: boolean;
+  cache?: boolean;
+  cacheLocation?: string;
+  cacheStrategy?: CacheStrategy;
+  noCache?: boolean;
+  verbose?: boolean;
   showHelp: boolean;
   rules: RuleOverrides;
   rulesDir: string[];
@@ -798,6 +813,16 @@ OPTIONS
                           box-drawing characters, emoji, or colour-only
                           severity cues. On when ACCESSIBLE=1 is set
       --accessible-brief  --accessible without suggestion or spec lines
+      --cache             Enable the incremental content-hash lint cache
+                          (stored in .stellartomllintcache)
+      --cache-location <path>
+                          Path to the cache file (default: .stellartomllintcache)
+      --cache-strategy <s>
+                          Cache strategy: content (SHA-256 of file, default) or
+                          metadata (file size and mtime)
+      --no-cache          Disable the lint cache entirely (also bypassed for
+                          --domain and --check-network)
+      --verbose           Report cache hit/miss counts on stderr
       --show-help-urls    Print the spec link for each finding
       --no-suggestions    Hide diagnostic suggestions in the output
       --health-check      Ping declared endpoint URLs to ensure they are live
@@ -5185,6 +5210,23 @@ async function main(argv: string[]): Promise<number> {
         results.push({ name: cli.domain, result: domainResult });
       } else {
         const paths = await expandInputs(cli.paths.length > 0 ? cli.paths : [DEFAULT_PATH]);
+        const cacheRequested = cli.cache === true || cli.cacheLocation !== undefined;
+        const cacheBypassed = isCacheBypassed({
+          ...(cli.domain === undefined ? {} : { domain: cli.domain }),
+          ...(cli.noCache === undefined ? {} : { noCache: cli.noCache }),
+          ...(cli.cache === undefined ? {} : { cache: cli.cache }),
+          checkNetwork: cli.checkNetwork,
+        });
+        const lintCache =
+          cacheRequested && !cacheBypassed
+            ? new IncrementalLintCache({
+                location: cli.cacheLocation ?? DEFAULT_CACHE_LOCATION,
+                strategy: cli.cacheStrategy ?? DEFAULT_CACHE_STRATEGY,
+                version: VERSION,
+              })
+            : null;
+        if (lintCache) await lintCache.load();
+
         for (const path of paths) {
           const config = await loadConfig(
             path === '-' ? process.cwd() : dirname(resolve(path)),
@@ -5203,7 +5245,34 @@ async function main(argv: string[]): Promise<number> {
             ...(cli.domain ? { domain: cli.domain } : {}),
             ...pluginOptions,
           };
-          let fileResult = lint(source, lintOptions);
+          let cacheHashes: { contentHash: string; configHash: string } | undefined;
+          let cachedResult: LintResult | undefined;
+          if (lintCache && path !== '-') {
+            const contentHash =
+              lintCache.getStrategy() === 'metadata'
+                ? computeMetadataHash(await stat(path))
+                : computeContentHash(source);
+            const configHash = computeConfigHash({
+              rules,
+              strict: fileStrict,
+              maxWarnings: config.maxWarnings ?? cli.maxWarnings,
+              preset: cli.preset,
+              pluginRuleIds,
+              rulesDirs: cli.rulesDir,
+              plugins: cli.plugins,
+            });
+            cacheHashes = { contentHash, configHash };
+            cachedResult = lintCache.get(path, contentHash, configHash);
+          }
+          let fileResult: LintResult;
+          if (cachedResult !== undefined) {
+            fileResult = cachedResult;
+          } else {
+            fileResult = lint(source, lintOptions);
+            if (lintCache && cacheHashes) {
+              lintCache.set(path, cacheHashes.contentHash, cacheHashes.configHash, fileResult);
+            }
+          }
 
           if ((cli.fix || cli.fixInteractive) && path === '-') {
             throw new Error(
@@ -5522,6 +5591,10 @@ async function main(argv: string[]): Promise<number> {
             result: fileResult,
             source,
           });
+        }
+        if (lintCache) {
+          await lintCache.save();
+          if (cli.verbose) process.stderr.write(`${lintCache.reportStats()}\n`);
         }
       }
     } catch (error) {
@@ -6146,6 +6219,31 @@ function parseArgs(argv: string[], accessible: boolean): Cli | 'handled' {
 
       case '--strict':
         cli.strict = true;
+        break;
+
+      case '--cache':
+        cli.cache = true;
+        break;
+
+      case '--cache-location':
+        cli.cacheLocation = requireValue(argv, ++i, arg);
+        break;
+
+      case '--cache-strategy': {
+        const value = requireValue(argv, ++i, arg);
+        if (value !== 'content' && value !== 'metadata') {
+          throw new Error(`Unknown cache strategy "${value}". Expected content or metadata.`);
+        }
+        cli.cacheStrategy = value;
+        break;
+      }
+
+      case '--no-cache':
+        cli.noCache = true;
+        break;
+
+      case '--verbose':
+        cli.verbose = true;
         break;
 
       case '-w':
