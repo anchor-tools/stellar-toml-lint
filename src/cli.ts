@@ -321,6 +321,10 @@ import {
   renderPaginationReport,
   type PaginationOrder,
 } from './resilience/paginationVerifier.js';
+
+  MaintenanceModeVerifier,
+  renderMaintenanceReport,
+} from './resilience/maintenanceModeVerifier.js';
 import {
   renderProvenanceReport,
   verifySlsaProvenance,
@@ -728,6 +732,13 @@ USAGE
                                          [--max-pages 50] [--timeout <ms>] [--json]
                                          Walk a paginated SEP-6/24 or Horizon endpoint
                                          and verify cursor continuity across page sizes
+
+  stellar-toml-lint audit-maintenance --domain <domain> [--endpoint <url>]...
+                                         [--status-page <url>] [--timeout <ms>]
+                                         [--cors-origin <origin>] [--json]
+                                         Verify SEP maintenance HTTP 503,
+                                         Retry-After, CORS, no-store and
+                                         stellar.toml availability
   stellar-toml-lint audit-key-separation --domain <domain> [--horizon <url>]
                                          [--format text|json]
                                          Map every public key in the file to its roles
@@ -1880,6 +1891,30 @@ async function auditPaginationCommand(args: string[]): Promise<number> {
   let maxPages: number | undefined;
   let timeoutMs: number | undefined;
   let token: string | undefined;
+
+const AUDIT_MAINTENANCE_USAGE = `stellar-toml-lint audit-maintenance --domain <domain> [options]
+
+Verify anchor maintenance-mode responses: HTTP 503, RFC 9110 Retry-After,
+Cache-Control: no-store, preserved CORS headers, structured JSON body and
+continued /.well-known/stellar.toml availability.
+
+OPTIONS
+      --domain <domain>      Anchor domain or base URL (required)
+      --endpoint <url>       Maintenance endpoint to probe (repeatable)
+      --status-page <url>    Status page URL to check
+      --timeout <ms>         Per-request timeout in milliseconds (default: 5000)
+      --cors-origin <origin> Expected Access-Control-Allow-Origin value
+      --json                 Print the structured report as JSON
+`;
+
+/** `stellar-toml-lint audit-maintenance --domain <domain>` */
+async function auditMaintenanceCommand(args: string[]): Promise<number> {
+  let domain: string | undefined;
+  const endpoints: string[] = [];
+  let statusPageUrl: string | undefined;
+  let timeoutMs: number | undefined;
+  let corsOrigin: string | undefined;
+
   let json = false;
 
   for (let i = 0; i < args.length; i++) {
@@ -1910,6 +1945,13 @@ async function auditPaginationCommand(args: string[]): Promise<number> {
       }
       maxPages = value;
     } else if (arg === '--timeout') {
+      process.stdout.write(AUDIT_MAINTENANCE_USAGE);
+      return 0;
+    } else if (arg === '--domain') domain = requireValue(args, ++i, arg);
+    else if (arg === '--endpoint') endpoints.push(requireValue(args, ++i, arg));
+    else if (arg === '--status-page') statusPageUrl = requireValue(args, ++i, arg);
+    else if (arg === '--timeout') {
+
       const value = Number(requireValue(args, ++i, arg));
       if (!Number.isInteger(value) || value < 1) {
         process.stderr.write('--timeout expects a positive integer number of milliseconds.\n');
@@ -1920,12 +1962,17 @@ async function auditPaginationCommand(args: string[]): Promise<number> {
     else if (arg === '--json') json = true;
     else {
       process.stderr.write(`Unknown option ${arg} for audit-pagination\n`);
+    } else if (arg === '--cors-origin') corsOrigin = requireValue(args, ++i, arg);
+    else if (arg === '--json') json = true;
+    else {
+      process.stderr.write(`Unknown option ${arg} for audit-maintenance\n`);
       return 2;
     }
   }
-
   if (url === undefined) {
     process.stderr.write(AUDIT_PAGINATION_USAGE);
+  if (domain === undefined) {
+    process.stderr.write(AUDIT_MAINTENANCE_USAGE);
     return 2;
   }
 
@@ -1940,6 +1987,16 @@ async function auditPaginationCommand(args: string[]): Promise<number> {
     const report = await verifier.verify(url);
     process.stdout.write(
       json ? `${JSON.stringify(report, null, 2)}\n` : renderPaginationReport(report),
+
+    const verifier = new MaintenanceModeVerifier(fetch, {
+      ...(endpoints.length > 0 ? { endpoints } : {}),
+      ...(statusPageUrl !== undefined ? { statusPageUrl } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(corsOrigin !== undefined ? { corsOrigin } : {}),
+    });
+    const report = await verifier.verify(domain);
+    process.stdout.write(
+      json ? `${JSON.stringify(report, null, 2)}\n` : renderMaintenanceReport(report),
     );
     return report.ok ? 0 : 1;
   } catch (error) {
@@ -4978,6 +5035,7 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'trace-scp') return traceScpCommand(argv.slice(1));
   if (argv[0] === 'audit-wasm-simd') return auditWasmSimd(argv.slice(1));
   if (argv[0] === 'audit-pagination') return auditPaginationCommand(argv.slice(1));
+  if (argv[0] === 'audit-maintenance') return auditMaintenanceCommand(argv.slice(1));
   if (argv[0] === 'audit-bun-compat') return auditBunCompatCommand(argv.slice(1));
   if (argv[0] === 'forensics') return forensicsCommand(argv.slice(1));
   if (argv[0] === 'aggregate-private') return aggregatePrivateCommand(argv.slice(1));
