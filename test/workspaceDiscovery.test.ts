@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import {
@@ -64,8 +64,43 @@ describe('workspace manifest parsers', () => {
     await expect(parsePnpmWorkspace(scalar)).resolves.toEqual([]);
 
     const mixed = await tempDir();
-    await write(mixed, 'pnpm-workspace.yaml', 'packages:\n  - packages/*\n  - 42\n  - ""\n');
-    await expect(parsePnpmWorkspace(mixed)).resolves.toEqual(['packages/*']);
+    await write(
+      mixed,
+      'pnpm-workspace.yaml',
+      [
+        '# leading comment',
+        '- ignored-before-packages',
+        'other: value',
+        'packages:',
+        '  - packages/* # main packages',
+        "  - ''",
+        '  - # only a comment',
+        '  - "apps/*"',
+        '  - plain',
+        "  - 'unterminated",
+        '  -',
+        '  nested: ignored',
+        '',
+      ].join('\n'),
+    );
+    await expect(parsePnpmWorkspace(mixed)).resolves.toEqual([
+      'packages/*',
+      'apps/*',
+      'plain',
+      'unterminated',
+    ]);
+
+    const inline = await tempDir();
+    await write(
+      inline,
+      'pnpm-workspace.yaml',
+      'packages: [packages/*, "apps/*", , ] # trailing comment\n',
+    );
+    await expect(parsePnpmWorkspace(inline)).resolves.toEqual(['packages/*', 'apps/*']);
+
+    const scalarList = await tempDir();
+    await write(scalarList, 'pnpm-workspace.yaml', 'packages: packages/* # single glob\n');
+    await expect(parsePnpmWorkspace(scalarList)).resolves.toEqual(['packages/*']);
 
     const malformed = await tempDir();
     await write(malformed, 'pnpm-workspace.yaml', 'packages: [unclosed\n');
@@ -621,7 +656,7 @@ describe('workspace filtering, formatting, and facade', () => {
     const previousCwd = process.cwd();
     try {
       process.chdir(root);
-      expect((await discoverWorkspaces()).root).toBe(root);
+      expect((await discoverWorkspaces()).root).toBe(await realpath(root));
     } finally {
       process.chdir(previousCwd);
     }

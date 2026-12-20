@@ -15,7 +15,6 @@ import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import type { Dirent } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
-import { parse as parseYaml } from 'yaml';
 
 /** Filenames recognized as lintable Stellar Info Files. */
 export const TOML_FILE_PATTERNS: readonly string[] = ['stellar.toml', '*.stellar.toml'];
@@ -209,11 +208,58 @@ function isIgnoredPath(
   return ignored;
 }
 
+function parseYamlScalar(raw: string): string {
+  let value = raw.trim();
+  if (value === '' || value.startsWith('#')) return '';
+  const quote = value[0];
+  if (quote === "'" || quote === '"') {
+    const end = value.indexOf(quote, 1);
+    value = end === -1 ? value.slice(1) : value.slice(1, end);
+    return value;
+  }
+  const comment = value.search(/\s#/);
+  if (comment !== -1) value = value.slice(0, comment);
+  return value.trim();
+}
+
 /** Parse pnpm-workspace.yaml and return its `packages` globs. */
 export async function parsePnpmWorkspace(root: string): Promise<string[]> {
   try {
-    const parsed: unknown = parseYaml(await readFile(join(root, MANIFEST_FILES.pnpm), 'utf8'));
-    return isRecord(parsed) ? stringArray(parsed.packages) : [];
+    const content = await readFile(join(root, MANIFEST_FILES.pnpm), 'utf8');
+    const globs: string[] = [];
+    let inPackages = false;
+
+    for (const rawLine of content.split(/\r?\n/)) {
+      const trimmed = rawLine.trim();
+      if (trimmed === '' || trimmed.startsWith('#')) continue;
+
+      const topLevel = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(rawLine);
+      if (topLevel !== null) {
+        inPackages = topLevel[1] === 'packages';
+        const rawValue = parseYamlScalar(topLevel[2] as string);
+        if (inPackages && rawValue !== '') {
+          const inline = /^\[(.*)\]$/.exec(rawValue);
+          if (inline !== null) {
+            for (const item of (inline[1] as string).split(',')) {
+              const scalar = parseYamlScalar(item);
+              if (scalar !== '') globs.push(scalar);
+            }
+          } else if (!rawValue.startsWith('[')) {
+            globs.push(rawValue);
+          }
+        }
+        continue;
+      }
+
+      if (!inPackages) continue;
+      const item = /^\s*-\s*(.*)$/.exec(rawLine);
+      if (item !== null) {
+        const scalar = parseYamlScalar(item[1] as string);
+        if (scalar !== '') globs.push(scalar);
+      }
+    }
+
+    return globs;
   } catch {
     return [];
   }
