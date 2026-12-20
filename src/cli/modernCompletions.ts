@@ -88,6 +88,15 @@ export const FLAGS: readonly FlagSpec[] = [
   { long: '--lsp', description: 'Run as a Language Server on stdio' },
   { long: '--quiet', short: '-q', description: 'Report errors only' },
   { long: '--watch', short: '-w', description: 'Re-lint when files change' },
+  {
+    long: '--workspaces',
+    description: 'Auto-discover and lint pnpm, npm, or Cargo workspace packages',
+  },
+  {
+    long: '--workspace',
+    description: 'Filter workspace packages by name or path',
+    takesValue: true,
+  },
   { long: '--accessible', description: 'Screen-reader friendly output' },
   { long: '--accessible-brief', description: '--accessible without suggestion or spec lines' },
   { long: '--show-help-urls', description: 'Print the spec link for each finding' },
