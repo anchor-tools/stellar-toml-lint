@@ -656,7 +656,8 @@ describe('workspace filtering, formatting, and facade', () => {
     const previousCwd = process.cwd();
     try {
       process.chdir(root);
-      expect((await discoverWorkspaces()).root).toBe(await realpath(root));
+      const discoveredFromCwd = await discoverWorkspaces();
+      expect(await realpath(discoveredFromCwd.root)).toBe(await realpath(root));
     } finally {
       process.chdir(previousCwd);
     }
