@@ -320,6 +320,10 @@ import {
   ReproducibleBuildVerifier,
   renderReproducibleReport,
 } from './supply-chain/reproducibleBuildVerifier.js';
+  PaginationContinuityVerifier,
+  renderPaginationReport,
+  type PaginationOrder,
+} from './resilience/paginationVerifier.js';
 import {
   MaintenanceModeVerifier,
   renderMaintenanceReport,
@@ -732,6 +736,10 @@ USAGE
   stellar-toml-lint audit-tls --domain <domain> [--format text|json]
   stellar-toml-lint audit-flood-policy --host <host> [--admin-port <port>] [--format text|json]
                                          Audit SSL/TLS renewal and OCSP stapling health
+  stellar-toml-lint audit-pagination --url <endpoint> [--limit 5] [--order asc|desc]
+                                         [--max-pages 50] [--timeout <ms>] [--json]
+                                         Walk a paginated SEP-6/24 or Horizon endpoint
+                                         and verify cursor continuity across page sizes
   stellar-toml-lint audit-maintenance --domain <domain> [--endpoint <url>]...
                                          [--status-page <url>] [--timeout <ms>]
                                          [--cors-origin <origin>] [--json]
@@ -1936,7 +1944,6 @@ async function auditMaintenanceCommand(args: string[]): Promise<number> {
     return 2;
   }
 }
-
 const VERIFY_REPRODUCIBLE_USAGE = `stellar-toml-lint verify-reproducible --local <dir> [options]
 
 Compare a local build directory against a reference SHA-256 manifest or an npm
@@ -1955,6 +1962,29 @@ async function verifyReproducibleCommand(args: string[]): Promise<number> {
   let localDir: string | undefined;
   let manifestPath: string | undefined;
   let tarballPath: string | undefined;
+const AUDIT_PAGINATION_USAGE = `stellar-toml-lint audit-pagination --url <endpoint> [options]
+
+Walk a paginated SEP-6/SEP-24 /transactions or Horizon endpoint and verify
+cursor continuity, duplicate-free pages, monotonic ordering and total counts.
+
+OPTIONS
+      --url <endpoint>    Paginated transactions endpoint (required)
+      --limit <n>         Page size to walk (default: 2, 5 and 10)
+      --order asc|desc    Expected ordering (default: URL order or asc)
+      --max-pages <n>     Hard page-walk cap per page size (default: 50)
+      --timeout <ms>      Per-request timeout in milliseconds (default: 5000)
+      --token <jwt>       SEP-10 Bearer token for authenticated endpoints
+      --json              Print the structured report as JSON
+`;
+
+/** `stellar-toml-lint audit-pagination --url <endpoint> [--limit 5]` */
+async function auditPaginationCommand(args: string[]): Promise<number> {
+  let url: string | undefined;
+  let limit: number | undefined;
+  let order: PaginationOrder | undefined;
+  let maxPages: number | undefined;
+  let timeoutMs: number | undefined;
+  let token: string | undefined;
   let json = false;
 
   for (let i = 0; i < args.length; i++) {
@@ -1968,12 +1998,51 @@ async function verifyReproducibleCommand(args: string[]): Promise<number> {
     else if (arg === '--json') json = true;
     else {
       process.stderr.write(`Unknown option ${arg} for verify-reproducible\n`);
+      process.stdout.write(AUDIT_PAGINATION_USAGE);
+      return 0;
+    } else if (arg === '--url') url = requireValue(args, ++i, arg);
+    else if (arg === '--limit') {
+      const value = Number(requireValue(args, ++i, arg));
+      if (!Number.isInteger(value) || value < 1) {
+        process.stderr.write('--limit expects a positive integer.\n');
+        return 2;
+      }
+      limit = value;
+    } else if (arg === '--order') {
+      const value = requireValue(args, ++i, arg);
+      if (value !== 'asc' && value !== 'desc') {
+        process.stderr.write('--order expects asc or desc.\n');
+        return 2;
+      }
+      order = value;
+    } else if (arg === '--max-pages') {
+      const value = Number(requireValue(args, ++i, arg));
+      if (!Number.isInteger(value) || value < 1) {
+        process.stderr.write('--max-pages expects a positive integer.\n');
+        return 2;
+      }
+      maxPages = value;
+    } else if (arg === '--timeout') {
+      const value = Number(requireValue(args, ++i, arg));
+      if (!Number.isInteger(value) || value < 1) {
+        process.stderr.write('--timeout expects a positive integer number of milliseconds.\n');
+        return 2;
+      }
+      timeoutMs = value;
+    } else if (arg === '--token') token = requireValue(args, ++i, arg);
+    else if (arg === '--json') json = true;
+    else {
+      process.stderr.write(`Unknown option ${arg} for audit-pagination\n`);
+
       return 2;
     }
   }
 
+
   if (localDir === undefined || (manifestPath === undefined && tarballPath === undefined)) {
     process.stderr.write(VERIFY_REPRODUCIBLE_USAGE);
+  if (url === undefined) {
+    process.stderr.write(AUDIT_PAGINATION_USAGE);
     return 2;
   }
 
@@ -1992,6 +2061,17 @@ async function verifyReproducibleCommand(args: string[]): Promise<number> {
     const report = await verifier.verify();
     process.stdout.write(
       json ? `${JSON.stringify(report, null, 2)}\n` : renderReproducibleReport(report),
+    const verifier = new PaginationContinuityVerifier(fetch, {
+      ...(limit !== undefined ? { pageSizes: [limit] } : {}),
+      ...(order !== undefined ? { order } : {}),
+      ...(maxPages !== undefined ? { maxPages } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(token !== undefined ? { token } : {}),
+    });
+    const report = await verifier.verify(url);
+    process.stdout.write(
+      json ? `${JSON.stringify(report, null, 2)}\n` : renderPaginationReport(report),
+
     );
     return report.ok ? 0 : 1;
   } catch (error) {
@@ -5030,6 +5110,7 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'trace-scp') return traceScpCommand(argv.slice(1));
   if (argv[0] === 'audit-wasm-simd') return auditWasmSimd(argv.slice(1));
   if (argv[0] === 'verify-reproducible') return verifyReproducibleCommand(argv.slice(1));
+  if (argv[0] === 'audit-pagination') return auditPaginationCommand(argv.slice(1));
   if (argv[0] === 'audit-maintenance') return auditMaintenanceCommand(argv.slice(1));
   if (argv[0] === 'audit-bun-compat') return auditBunCompatCommand(argv.slice(1));
   if (argv[0] === 'forensics') return forensicsCommand(argv.slice(1));
