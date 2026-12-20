@@ -925,6 +925,101 @@ export {
 } from './protocols/sep30Verifier.js';
 export type { Sep30Options, Sep30Result } from './protocols/sep30Verifier.js';
 export {
+  BIP39_ROUNDS,
+  BIP39_SEED_BYTES,
+  MAX_HARDENED_INDEX,
+  SEP5_TEST_VECTORS,
+  Sep5DerivationVerifier,
+  STELLAR_COIN_TYPE,
+  deriveHardenedChild,
+  deriveMasterKey,
+  deriveSep5PrefixKey,
+  deriveSep5PublicKey,
+  mnemonicToSeed,
+  normalizeMnemonic,
+  normalizePassphrase,
+  parseSep5Path,
+  renderSep5Report,
+  verifySep5,
+} from './protocols/sep5Verifier.js';
+export type {
+  Sep5SelfTestReport,
+  Sep5TestVector,
+  Sep5VerificationResult,
+  Sep5Node,
+  VectorCheck,
+} from './protocols/sep5Verifier.js';
+export {
+  SEP40_ASSET_UNION,
+  SEP40_PRICE_DATA_STRUCT,
+  SEP40_REQUIRED_FUNCTIONS,
+  SEP40_RULES,
+  Sep40OracleValidator,
+  SorobanSep40Client,
+  assetKey,
+  computeSeparatedTwap,
+  decodeSep40Asset,
+  decodeSep40ContractSpec,
+  decodeSep40PriceData,
+  encodeSep40Asset,
+  renderSep40Report,
+  validateSep40Feed,
+} from './protocols/sep40OracleValidator.js';
+export type {
+  Sep40Asset,
+  Sep40ContractSpec,
+  Sep40Diagnostic,
+  Sep40FeedSnapshot,
+  Sep40FunctionSpec,
+  Sep40PriceData,
+  Sep40StructSpec,
+  Sep40TwapResult,
+  Sep40Type,
+  Sep40UnionSpec,
+  Sep40ValidationReport,
+  Sep40VerifyOnChainOptions,
+} from './protocols/sep40OracleValidator.js';
+export {
+  DEFAULT_MIN_SAFETY_MARGIN_SECONDS,
+  HtlcSafetyVerifier,
+  MIN_PREIMAGE_BYTES,
+  checkPreimage,
+  decodeHashLockSigner,
+  encodeHashLockSigner,
+  renderHtlcReport,
+  sha256Preimage,
+  verifyHtlc,
+} from './classic/htlcSafetyVerifier.js';
+export type {
+  HtlcAccountSigner,
+  HtlcAccountSnapshot,
+  HtlcEnvelopeSummary,
+  HtlcFinding,
+  HtlcReport,
+  HtlcVerificationInput,
+} from './classic/htlcSafetyVerifier.js';
+export {
+  DEFAULT_BASE_RESERVE_XLM,
+  PreAuthTxAuditor,
+  auditPreAuthTxSigners,
+  classifyPreAuthEnvelope,
+  fetchAccountForPreAuthAudit,
+  parsePreAuthAccountSnapshot,
+  preAuthTxHash,
+  preAuthTxKeyForTransaction,
+  renderPreAuthReport,
+} from './classic/preAuthTxAuditor.js';
+export type {
+  PreAuthAccountSnapshot,
+  PreAuthAuditInput,
+  PreAuthAuditReport,
+  PreAuthCleanupStep,
+  PreAuthSignerInput,
+  PreAuthSignerReport,
+  PreAuthStatus,
+  PreSignedEnvelopeInput,
+} from './classic/preAuthTxAuditor.js';
+export {
   PromotionalPricingVerifier,
   collectPromoClaims,
   formatPercent,
