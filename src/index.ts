@@ -2122,6 +2122,19 @@ export type {
 } from './horizon/friendbotSandbox.js';
 
 export { FeeBumpEnvelopeAuditor, auditFeeBumpEnvelope } from './horizon/feeBumpAuditor.js';
+export { PathPaymentOpVerifier } from './classic/pathPaymentOpVerifier.js';
+export type {
+  PathPaymentAuditOptions,
+  PathPaymentAuditReport,
+  PathPaymentFinding,
+  PathPaymentFindingSeverity,
+  PathPaymentHopSimulation,
+  PathPaymentOperationKind,
+  PathPaymentQuoteSnapshot,
+  PathPaymentSimulation,
+  PathPaymentSimulationInput,
+  DecodedPathPaymentOperation,
+} from './classic/pathPaymentOpVerifier.js';
 export type {
   FeeBumpAuditOptions,
   FeeBumpAuditResult,

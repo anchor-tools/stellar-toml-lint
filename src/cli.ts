@@ -856,6 +856,8 @@ AUDIT COMMANDS
                           Check /transactions_async support and decode result XDR
   audit-core-cfg --core-cfg <stellar-core.cfg> --toml <stellar.toml>
                           Cross-check stellar-core.cfg against stellar.toml
+  audit-path-payment --xdr <envelope_xdr> [--toml <stellar.toml>]
+                          Verify path-payment hops, bounds, issuers and optional snapshots
 
 OPTIONS
   -d, --domain <domain>   Domain serving the file. Enables CORS, content-type and
