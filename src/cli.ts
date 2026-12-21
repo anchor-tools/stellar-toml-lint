@@ -174,6 +174,11 @@ import { auditSep30Recovery } from './protocols/sep30Verifier.js';
 import { renderSep29Report, verifySep29Domain } from './protocols/sep29Verifier.js';
 import { renderSep46Report, validateSep46ContractMeta } from './protocols/sep46MetaValidator.js';
 import {
+  Sep9FieldValidator,
+  buildSep9JsonSchema,
+  renderSep9Report,
+} from './protocols/sep9FieldValidator.js';
+import {
   Sep5DerivationVerifier,
   parseSep5Path,
   renderSep5Report,
@@ -729,6 +734,15 @@ USAGE
                                          Verify SEP-5 BIP-39 / SLIP-0010 derivation paths
                                          and the official SEP-5 test vectors without
                                          printing private seeds or secret keys
+  stellar-toml-lint verify-sep9 --schema <file.json> [--required <field,...>]
+                              [--strict-unknown] [--format text|json]
+                                         Validate a SEP-9 KYC payload or anchor field
+                                         declaration against the SEP-9 dictionary,
+                                         E.164, ISO 8601, ISO 3166-1 and BCP-47 formats
+  stellar-toml-lint verify-sep9 --export-schema [--fields <field,...>]
+                              [--additional-properties true|false]
+                                         Export the SEP-9 field subset as JSON Schema
+                                         Draft 2020-12
   stellar-toml-lint verify-sep40 --contract-id <C...> --rpc-url <url>
                               [--history <n>] [--now <unix>] [--format text|json]
                                          Validate a SEP-40 Soroban price-oracle contract
@@ -4695,6 +4709,83 @@ function resolveNetworkArg(value: string | undefined): string {
   return value === undefined ? NAMED_NETWORKS.public! : (NAMED_NETWORKS[value] ?? value);
 }
 
+async function verifySep9Command(args: string[]): Promise<number> {
+  let schemaPath: string | undefined;
+  let format: 'text' | 'json' = 'text';
+  let exportSchema = false;
+  let allowUnknown = true;
+  let additionalProperties = true;
+  let required: string[] = [];
+  let fields: string[] | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '--schema') schemaPath = requireValue(args, ++i, arg);
+    else if (arg === '--format') {
+      const value = requireValue(args, ++i, arg);
+      if (value !== 'text' && value !== 'json') {
+        process.stderr.write(`Unknown format ${value} for verify-sep9\n`);
+        return 2;
+      }
+      format = value;
+    } else if (arg === '--json') format = 'json';
+    else if (arg === '--export-schema' || arg === '--json-schema') exportSchema = true;
+    else if (arg === '--strict-unknown') allowUnknown = false;
+    else if (arg === '--additional-properties') {
+      const value = requireValue(args, ++i, arg);
+      if (value !== 'true' && value !== 'false') {
+        process.stderr.write('--additional-properties expects true or false\n');
+        return 2;
+      }
+      additionalProperties = value === 'true';
+    } else if (arg === '--required') {
+      required = requireValue(args, ++i, arg)
+        .split(',')
+        .map((field) => field.trim())
+        .filter((field) => field.length > 0);
+    } else if (arg === '--fields') {
+      fields = requireValue(args, ++i, arg)
+        .split(',')
+        .map((field) => field.trim())
+        .filter((field) => field.length > 0);
+    } else {
+      process.stderr.write(`Unknown option ${arg} for verify-sep9\n`);
+      return 2;
+    }
+  }
+
+  try {
+    if (exportSchema) {
+      const schema = buildSep9JsonSchema({
+        ...(fields === undefined ? {} : { fields }),
+        ...(required.length === 0 ? {} : { required }),
+        additionalProperties,
+      });
+      process.stdout.write(`${JSON.stringify(schema, null, 2)}\n`);
+      return 0;
+    }
+    if (schemaPath === undefined) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint verify-sep9 --schema <file.json> [--required <field,...>] [--strict-unknown] [--format text|json]\n',
+      );
+      return 2;
+    }
+    const raw = await readFile(resolve(schemaPath), 'utf8');
+    const input: unknown = JSON.parse(raw);
+    const report = new Sep9FieldValidator().validate(input, {
+      required,
+      allowUnknown,
+    });
+    process.stdout.write(
+      format === 'json' ? `${JSON.stringify(report, null, 2)}\n` : renderSep9Report(report),
+    );
+    return report.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
 /** `stellar-toml-lint verify-sep5 --path "m/44'/148'/0'" [--self-test]` */
 async function verifySep5Command(args: string[]): Promise<number> {
   let path: string | undefined;
@@ -5279,6 +5370,7 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'verify-htlc') return verifyHtlcCommand(argv.slice(1));
   if (argv[0] === 'audit-preauth') return auditPreAuthCommand(argv.slice(1));
   if (argv[0] === 'verify-sep5') return verifySep5Command(argv.slice(1));
+  if (argv[0] === 'verify-sep9') return verifySep9Command(argv.slice(1));
   if (argv[0] === 'verify-sep40') return verifySep40Command(argv.slice(1));
   if (argv[0] === 'verify-sep29') return verifySep29Command(argv.slice(1));
   if (argv[0] === 'verify-sep46') return verifySep46Command(argv.slice(1));
