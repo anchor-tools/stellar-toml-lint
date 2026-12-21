@@ -234,6 +234,76 @@ describe('audit-oidc-policy', () => {
   });
 });
 
+describe('audit-lookalikes', () => {
+  const phishing = [
+    'TRANSFER_SERVER_SEP0024 = "https://sep24.stellaar.org"',
+    '[DOCUMENTATION]',
+    'ORG_URL = "https://stellar.org"',
+    '[[CURRENCIES]]',
+    'code = "USDC"',
+    'toml = "https://lobstr-co.com/usdc.toml"',
+  ].join('\n');
+
+  it('exits 1 on lookalikes and reports them as text or JSON', async () => {
+    const toml = file('stellar.toml', phishing);
+    const text = await run('audit-lookalikes', toml);
+    expect(text.code).toBe(1);
+    expect(text.output).toContain('Lookalike domain audit for stellar.toml');
+    expect(text.output).toContain('- error TRANSFER_SERVER_SEP0024 [typosquat]: stellaar.org');
+    expect(text.output).toContain('- error CURRENCIES[0].toml [combosquat]: lobstr-co.com spells');
+
+    const json = await run('audit-lookalikes', '--format', 'json', toml);
+    expect(JSON.parse(json.output)).toMatchObject({ ok: false, scanned: 3 });
+  });
+
+  it('adds the home domain and a brand catalog', async () => {
+    const toml = file('stellar.toml', '[DOCUMENTATION]\nORG_URL = "https://acme-anchor.com"');
+    expect((await run('audit-lookalikes', toml)).code).toBe(0);
+
+    const brands = file('brands.json', { brands: [{ name: 'Acme', domain: 'acme-anchor.com' }] });
+    const report = await run(
+      'audit-lookalikes',
+      toml,
+      '--brands',
+      brands,
+      '--home-domain=acme-anchor.co',
+      '--format=json',
+    );
+    expect(report.code).toBe(1);
+    expect(JSON.parse(report.output).findings.map((f: any) => f.signals)).toEqual([
+      ['typosquat'],
+      ['org-url-mismatch'],
+    ]);
+  });
+
+  it('fails warnings only under --strict', async () => {
+    const toml = file('stellar.toml', 'TRANSFER_SERVER = "https://lobstr.com"');
+    expect((await run('audit-lookalikes', toml)).code).toBe(0);
+    expect((await run('audit-lookalikes', toml, '--strict')).code).toBe(1);
+    const clean = file('clean.toml', 'TRANSFER_SERVER = "https://api.stellar.org"');
+    expect((await run('audit-lookalikes', clean, '--strict')).output).toContain('PASS');
+  });
+
+  it('rejects bad usage', async () => {
+    const toml = file('stellar.toml', phishing);
+    await expect(run('audit-lookalikes')).rejects.toThrow(
+      'Usage: stellar-toml-lint audit-lookalikes',
+    );
+    await expect(run('audit-lookalikes', toml, toml)).rejects.toThrow('Usage:');
+    await expect(run('audit-lookalikes', toml, '--brands')).rejects.toThrow(
+      '--brands expects a value',
+    );
+    await expect(run('audit-lookalikes', toml, '--bogus')).rejects.toThrow('Unknown option');
+    const broken = file('broken.toml', 'KEY = = 1');
+    await expect(run('audit-lookalikes', broken)).rejects.toThrow('is not valid TOML');
+    await expect(run('audit-lookalikes', join(dir, 'missing.toml'))).rejects.toThrow('ENOENT');
+    const badCatalog = file('bad.json', { brands: 'x' });
+    await expect(run('audit-lookalikes', toml, '--brands', badCatalog)).rejects.toThrow(
+      'catalog: expected',
+    );
+  });
+});
+
 // Exercises the built artifact, so it depends on `npm run build`.
 describe('stellar-toml-lint wiring', () => {
   const cli = (...args: string[]): string =>
@@ -241,7 +311,13 @@ describe('stellar-toml-lint wiring', () => {
 
   it('lists the commands and prints their usage', () => {
     for (const text of [cli('--help'), cli('audit-licenses', '--help')]) {
-      for (const command of ['audit-licenses', 'bundle create', 'audit-git-sigs', 'audit-oidc']) {
+      for (const command of [
+        'audit-licenses',
+        'bundle create',
+        'audit-git-sigs',
+        'audit-oidc',
+        'audit-lookalikes',
+      ]) {
         expect(text).toContain(command);
       }
     }

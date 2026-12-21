@@ -2239,6 +2239,26 @@ export type {
   TrustGrant,
 } from './supply-chain/oidcWorkloadValidator.js';
 export {
+  DEFAULT_BRANDS,
+  damerauLevenshtein,
+  LookalikeDomainDetector,
+  parseBrandCatalog,
+  PublicSuffixList,
+  renderLookalikeReport,
+  similarityScore,
+  visualSkeleton,
+} from './supply-chain/lookalikeDetector.js';
+export type {
+  BrandCatalog,
+  BrandEntry,
+  DomainMatch,
+  LookalikeAuditOptions,
+  LookalikeDetectorOptions,
+  LookalikeFinding,
+  LookalikeReport,
+  LookalikeSignal,
+} from './supply-chain/lookalikeDetector.js';
+export {
   TomlTimelineForensics,
   formatTimelineMarkdown,
   formatTimelineTable,
