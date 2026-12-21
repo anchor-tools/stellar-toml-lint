@@ -7,11 +7,13 @@ import {
   Networks,
   Operation,
   TransactionBuilder,
-  xdr,
 } from '@stellar/stellar-base';
 import { Sep11TxrepEngine, Sep11TxrepError } from '../src/protocols/sep11Txrep.js';
 
-function transaction(operations: xdr.Operation[], network = Networks.TESTNET) {
+function transaction(
+  operations: Parameters<TransactionBuilder['addOperation']>[0][],
+  network = Networks.TESTNET,
+) {
   const source = Keypair.random();
   const builder = new TransactionBuilder(new Account(source.publicKey(), '1'), {
     fee: '100',
@@ -83,9 +85,7 @@ describe('Sep11TxrepEngine', () => {
   });
 
   it('round-trips FeeBump envelopes', () => {
-    const inner = transaction([
-      Operation.bumpSequence({ bumpTo: '2' }),
-    ]);
+    const inner = transaction([Operation.bumpSequence({ bumpTo: '2' })]);
     const outer = Keypair.random();
     const feeBump = TransactionBuilder.buildFeeBumpTransaction(
       outer,

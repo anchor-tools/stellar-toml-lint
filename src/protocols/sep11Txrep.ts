@@ -1,4 +1,4 @@
-import { Asset, Keypair, StrKey, xdr } from '@stellar/stellar-base';
+import { StrKey, xdr } from '@stellar/stellar-base';
 
 export interface Sep11TxrepDiagnostic {
   code:
@@ -67,18 +67,34 @@ function enumName(name: string): string {
 
 function typeName(name: string): string {
   if (!name) return name;
-  if (name.startsWith('envelopeType')) return `ENVELOPE_TYPE_${name.slice('envelopeType'.length).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase()}`;
+  if (name.startsWith('envelopeType'))
+    return `ENVELOPE_TYPE_${name
+      .slice('envelopeType'.length)
+      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .toUpperCase()}`;
   if (name.startsWith('memo')) return `MEMO_${name.slice('memo'.length).toUpperCase()}`;
   if (name.startsWith('precond')) return `PRECOND_${name.slice('precond'.length).toUpperCase()}`;
-  if (name.startsWith('keyType')) return `KEY_TYPE_${name.slice('keyType'.length).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase()}`;
-  if (name.startsWith('signerKeyType')) return `SIGNER_KEY_TYPE_${name.slice('signerKeyType'.length).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase()}`;
-  if (name.startsWith('assetType')) return `ASSET_TYPE_${name.slice('assetType'.length).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase()}`;
-  if (name.startsWith('operation')) return name.slice('operation'.length).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase();
+  if (name.startsWith('keyType'))
+    return `KEY_TYPE_${name
+      .slice('keyType'.length)
+      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .toUpperCase()}`;
+  if (name.startsWith('signerKeyType'))
+    return `SIGNER_KEY_TYPE_${name
+      .slice('signerKeyType'.length)
+      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .toUpperCase()}`;
+  if (name.startsWith('assetType'))
+    return `ASSET_TYPE_${name
+      .slice('assetType'.length)
+      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .toUpperCase()}`;
+  if (name.startsWith('operation'))
+    return name
+      .slice('operation'.length)
+      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .toUpperCase();
   return enumName(name);
-}
-
-function splitCamel(name: string): string {
-  return enumName(name).toUpperCase();
 }
 
 function stripComment(value: string): string {
@@ -121,7 +137,11 @@ function parseLines(text: string): { map: LineMap; diagnostics: Sep11TxrepDiagno
       continue;
     }
     const field = line.slice(0, colon).trim();
-    if (!/^[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[\d+\])*?(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(field)) {
+    if (
+      !/^[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[\d+\])*?(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(
+        field,
+      )
+    ) {
       diagnostics.push({
         code: 'txrep/syntax',
         severity: 'error',
@@ -158,12 +178,24 @@ function integerValue(raw: string, line: number, field: string, min: bigint, max
     else throw new Error('not an integer');
   } catch {
     throw new Sep11TxrepError([
-      { code: 'txrep/integer-range', severity: 'error', line, field, message: `Invalid integer value "${raw}".` },
+      {
+        code: 'txrep/integer-range',
+        severity: 'error',
+        line,
+        field,
+        message: `Invalid integer value "${raw}".`,
+      },
     ]);
   }
   if (value < min || value > max) {
     throw new Sep11TxrepError([
-      { code: 'txrep/integer-range', severity: 'error', line, field, message: `Integer "${raw}" is outside ${min}..${max}.` },
+      {
+        code: 'txrep/integer-range',
+        severity: 'error',
+        line,
+        field,
+        message: `Integer "${raw}" is outside ${min}..${max}.`,
+      },
     ]);
   }
   return value;
@@ -196,7 +228,7 @@ function parseQuoted(raw: string): string {
 function encodeString(value: string): string {
   let output = '"';
   for (const byte of Buffer.from(value, 'utf8')) {
-    if (byte === 0x22) output += '\\\"';
+    if (byte === 0x22) output += '\\"';
     else if (byte === 0x5c) output += '\\\\';
     else if (byte === 0x0a) output += '\\n';
     else if (byte === 0x09) output += '\\t';
@@ -223,7 +255,9 @@ function isUnion(value: unknown): value is {
   );
 }
 
-function isStruct(value: unknown): value is { _attributes: Record<string, unknown>; toXDR(): Buffer } {
+function isStruct(
+  value: unknown,
+): value is { _attributes: Record<string, unknown>; toXDR(): Buffer } {
   return isRecord(value) && isRecord(value._attributes);
 }
 
@@ -266,10 +300,6 @@ function parseEnum(type: any, raw: string): any {
     }
   }
   throw new Error(`Unknown enum value "${raw}".`);
-}
-
-function isVoidType(type: unknown): boolean {
-  return typeof type === 'function' && String(type).includes('Void');
 }
 
 function strKeyFromPublicKey(union: any): string {
@@ -339,15 +369,24 @@ function parseAsset(raw: string, unionType: any): any {
   const issuer = raw.slice(colon + 1);
   if (code.length > 12) throw new Error(`Asset code exceeds 12 characters.`);
   if (!StrKey.isValidEd25519PublicKey(issuer)) throw new Error(`Invalid asset issuer "${issuer}".`);
-  const issuerUnion = new (xdr.PublicKey as any)('publicKeyTypeEd25519', StrKey.decodeEd25519PublicKey(issuer));
+  const issuerUnion = new (xdr.PublicKey as any)(
+    'publicKeyTypeEd25519',
+    StrKey.decodeEd25519PublicKey(issuer),
+  );
   if (code.length <= 4) {
     const buffer = Buffer.alloc(4);
     Buffer.from(code, 'ascii').copy(buffer);
-    return new (unionType as any)('assetTypeCreditAlphanum4', new xdr.AlphaNum4({ assetCode: buffer, issuer: issuerUnion }));
+    return new (unionType as any)(
+      'assetTypeCreditAlphanum4',
+      new xdr.AlphaNum4({ assetCode: buffer, issuer: issuerUnion }),
+    );
   }
   const buffer = Buffer.alloc(12);
   Buffer.from(code, 'ascii').copy(buffer);
-  return new (unionType as any)('assetTypeCreditAlphanum12', new xdr.AlphaNum12({ assetCode: buffer, issuer: issuerUnion }));
+  return new (unionType as any)(
+    'assetTypeCreditAlphanum12',
+    new xdr.AlphaNum12({ assetCode: buffer, issuer: issuerUnion }),
+  );
 }
 
 function parseMuxed(raw: string): any {
@@ -355,7 +394,10 @@ function parseMuxed(raw: string): any {
     return new (xdr.MuxedAccount as any)('keyTypeEd25519', StrKey.decodeEd25519PublicKey(raw));
   }
   if (StrKey.isValidMed25519PublicKey(raw)) {
-    const decoded = StrKey.decodeMed25519PublicKey(raw) as unknown as { ed25519: Buffer; id: bigint };
+    const decoded = StrKey.decodeMed25519PublicKey(raw) as unknown as {
+      ed25519: Buffer;
+      id: bigint;
+    };
     const med = new xdr.MuxedAccountMed25519({
       ed25519: decoded.ed25519,
       id: xdr.Uint64.fromString(decoded.id.toString()),
@@ -369,8 +411,10 @@ function parseSigner(raw: string): any {
   if (StrKey.isValidEd25519PublicKey(raw)) {
     return new (xdr.SignerKey as any)('signerKeyTypeEd25519', StrKey.decodeEd25519PublicKey(raw));
   }
-  if (raw.startsWith('T')) return new (xdr.SignerKey as any)('signerKeyTypePreAuthTx', StrKey.decodePreAuthTx(raw));
-  if (raw.startsWith('X')) return new (xdr.SignerKey as any)('signerKeyTypeHashX', StrKey.decodeSha256Hash(raw));
+  if (raw.startsWith('T'))
+    return new (xdr.SignerKey as any)('signerKeyTypePreAuthTx', StrKey.decodePreAuthTx(raw));
+  if (raw.startsWith('X'))
+    return new (xdr.SignerKey as any)('signerKeyTypeHashX', StrKey.decodeSha256Hash(raw));
   throw new Error(`Invalid signer key "${raw}".`);
 }
 
@@ -384,7 +428,11 @@ function buildPrimitive(type: any, raw: string, map: LineMap, field: string): an
     if (raw.startsWith('"')) return parseQuoted(raw);
     if (/^(?:[0-9a-fA-F]{2})+$/.test(raw)) {
       const buffer = Buffer.from(raw, 'hex');
-      if (field.toLowerCase().includes('datavalue') || field.toLowerCase().includes('signature') || field.toLowerCase().includes('payload')) {
+      if (
+        field.toLowerCase().includes('datavalue') ||
+        field.toLowerCase().includes('signature') ||
+        field.toLowerCase().includes('payload')
+      ) {
         return buffer;
       }
       return buffer.toString('utf8');
@@ -396,15 +444,33 @@ function buildPrimitive(type: any, raw: string, map: LineMap, field: string): an
     return Number(value);
   }
   if (name === 'Int') {
-    const value = integerValue(raw, lineValue(map, field)?.line ?? 1, field, -2147483648n, 2147483647n);
+    const value = integerValue(
+      raw,
+      lineValue(map, field)?.line ?? 1,
+      field,
+      -2147483648n,
+      2147483647n,
+    );
     return Number(value);
   }
   if (name === 'UnsignedHyper') {
-    const value = integerValue(raw, lineValue(map, field)?.line ?? 1, field, 0n, 18446744073709551615n);
+    const value = integerValue(
+      raw,
+      lineValue(map, field)?.line ?? 1,
+      field,
+      0n,
+      18446744073709551615n,
+    );
     return xdr.Uint64.fromString(value.toString());
   }
   if (name === 'Hyper') {
-    const value = integerValue(raw, lineValue(map, field)?.line ?? 1, field, -9223372036854775808n, 9223372036854775807n);
+    const value = integerValue(
+      raw,
+      lineValue(map, field)?.line ?? 1,
+      field,
+      -9223372036854775808n,
+      9223372036854775807n,
+    );
     return xdr.Int64.fromString(value.toString());
   }
   if (name === 'Bool') return raw === 'true';
@@ -432,7 +498,8 @@ function buildPrimitive(type: any, raw: string, map: LineMap, field: string): an
 function serializePrimitive(value: unknown): string {
   if (typeof value === 'number') return Number.isInteger(value) ? String(value) : String(value);
   if (typeof value === 'bigint') return value.toString();
-  if (typeof value === 'string') return value.includes('\n') || /["\\]/.test(value) ? encodeString(value) : encodeString(value);
+  if (typeof value === 'string')
+    return value.includes('\n') || /["\\]/.test(value) ? encodeString(value) : encodeString(value);
   if (Buffer.isBuffer(value)) return value.length === 0 ? '0' : value.toString('hex');
   if (value && typeof value === 'object' && '_value' in value) {
     const primitive = (value as any)._value;
@@ -511,7 +578,13 @@ export class Sep11TxrepEngine {
     const typeLine = lineValue(parsed.map, 'type');
     if (!typeLine) {
       throw new Sep11TxrepError([
-        { code: 'txrep/unknown-field', severity: 'error', line: 1, field: 'type', message: 'Missing required "type" field.' },
+        {
+          code: 'txrep/unknown-field',
+          severity: 'error',
+          line: 1,
+          field: 'type',
+          message: 'Missing required "type" field.',
+        },
       ]);
     }
     try {
@@ -528,7 +601,8 @@ export class Sep11TxrepEngine {
           severity: 'error',
           line: typeLine.line,
           field: 'type',
-          message: error instanceof Error ? error.message : 'Could not construct TransactionEnvelope.',
+          message:
+            error instanceof Error ? error.message : 'Could not construct TransactionEnvelope.',
         },
       ]);
     }
@@ -570,7 +644,10 @@ export class Sep11TxrepEngine {
       originalXdr: xdrInput,
       roundTripXdr: roundTrip,
       txrep,
-      semanticParity: roundTrip === xdrInput || (roundTrip !== '' && Buffer.from(roundTrip, 'base64').equals(Buffer.from(xdrInput, 'base64'))),
+      semanticParity:
+        roundTrip === xdrInput ||
+        (roundTrip !== '' &&
+          Buffer.from(roundTrip, 'base64').equals(Buffer.from(xdrInput, 'base64'))),
       diagnostics,
     };
   }
@@ -599,12 +676,19 @@ export class Sep11TxrepEngine {
     const signingKeys = this.extractSigningKeys(toml);
     const assetIssuers = this.extractAssetIssuers(toml);
     const discrepancies: Sep11TxrepDiagnostic[] = [];
-    const envelopeText = this.serialize(decoded.envelope);
     for (const [, line] of parseLines(txrep).map.byField) {
       const field = line.field;
-      if (field.endsWith('.sourceAccount') || field.endsWith('.destination') || field.endsWith('.feeSource')) {
+      if (
+        field.endsWith('.sourceAccount') ||
+        field.endsWith('.destination') ||
+        field.endsWith('.feeSource')
+      ) {
         const key = line.value;
-        if (signingKeys.length > 0 && field.includes('sourceAccount') && !signingKeys.includes(key)) {
+        if (
+          signingKeys.length > 0 &&
+          field.includes('sourceAccount') &&
+          !signingKeys.includes(key)
+        ) {
           discrepancies.push({
             code: 'txrep/signing-key',
             severity: 'error',
@@ -829,8 +913,10 @@ export class Sep11TxrepEngine {
     for (let i = 0; i < len; i++) {
       const hintRaw = rawValue(map, `${path}[${i}].hint`, '00000000');
       const signatureRaw = rawValue(map, `${path}[${i}].signature`, '00');
-      if (!/^(?:[0-9a-fA-F]{2})+$/.test(hintRaw)) throw new Error(`Invalid signature hint at ${path}[${i}].hint.`);
-      if (!/^(?:[0-9a-fA-F]{2})+$/.test(signatureRaw)) throw new Error(`Invalid signature at ${path}[${i}].signature.`);
+      if (!/^(?:[0-9a-fA-F]{2})+$/.test(hintRaw))
+        throw new Error(`Invalid signature hint at ${path}[${i}].hint.`);
+      if (!/^(?:[0-9a-fA-F]{2})+$/.test(signatureRaw))
+        throw new Error(`Invalid signature at ${path}[${i}].signature.`);
       signatures.push(
         new xdr.DecoratedSignature({
           hint: Buffer.from(hintRaw, 'hex'),
@@ -856,13 +942,26 @@ export class Sep11TxrepEngine {
       }
       if (typeof fieldType._childType !== 'undefined') {
         const lenLine = lineValue(map, `${fieldPath}.len`);
-        const len = lenLine ? Number(integerValue(lenLine.value, lenLine.line, `${fieldPath}.len`, 0n, BigInt(fieldType._maxLength ?? 100))) : 0;
+        const len = lenLine
+          ? Number(
+              integerValue(
+                lenLine.value,
+                lenLine.line,
+                `${fieldPath}.len`,
+                0n,
+                BigInt(fieldType._maxLength ?? 100),
+              ),
+            )
+          : 0;
         const values: unknown[] = [];
-        for (let i = 0; i < len; i++) values.push(this.buildType(fieldType._childType, map, `${fieldPath}[${i}]`));
+        for (let i = 0; i < len; i++)
+          values.push(this.buildType(fieldType._childType, map, `${fieldPath}[${i}]`));
         attrs[name] = values;
       } else if (fieldType._length !== undefined) {
         const line = lineValue(map, fieldPath);
-        attrs[name] = line ? Buffer.from(line.value === '0' ? '' : line.value, 'hex') : Buffer.alloc(fieldType._length);
+        attrs[name] = line
+          ? Buffer.from(line.value === '0' ? '' : line.value, 'hex')
+          : Buffer.alloc(fieldType._length);
       } else if (fieldType.unionName) {
         attrs[name] = this.buildUnion(fieldType, map, fieldPath);
       } else if (fieldType._fields) {
@@ -871,7 +970,9 @@ export class Sep11TxrepEngine {
         else attrs[name] = this.buildStruct(fieldType, map, fieldPath);
       } else {
         const line = lineValue(map, fieldPath);
-        attrs[name] = line ? buildPrimitive(fieldType, line.value, map, fieldPath) : this.defaultPrimitive(fieldType);
+        attrs[name] = line
+          ? buildPrimitive(fieldType, line.value, map, fieldPath)
+          : this.defaultPrimitive(fieldType);
       }
     }
     return new type(attrs);
@@ -883,7 +984,9 @@ export class Sep11TxrepEngine {
     }
     if (type._length !== undefined) {
       const line = lineValue(map, path);
-      return line ? Buffer.from(line.value === '0' ? '' : line.value, 'hex') : Buffer.alloc(type._length);
+      return line
+        ? Buffer.from(line.value === '0' ? '' : line.value, 'hex')
+        : Buffer.alloc(type._length);
     }
     if (type.unionName) return this.buildUnion(type, map, path);
     if (type._fields) return this.buildStruct(type, map, path);
@@ -893,7 +996,8 @@ export class Sep11TxrepEngine {
 
   private buildFixedArray(type: any, map: LineMap, path: string): unknown[] {
     const values: unknown[] = [];
-    for (let i = 0; i < type._length; i++) values.push(this.buildType(type._childType, map, `${path}[${i}]`));
+    for (let i = 0; i < type._length; i++)
+      values.push(this.buildType(type._childType, map, `${path}[${i}]`));
     return values;
   }
 
@@ -904,7 +1008,8 @@ export class Sep11TxrepEngine {
     if (/Ext$/.test(unionName)) {
       const line = lineValue(map, `${path}.v`);
       const value = line ? Number(line.value) : 0;
-      if (!Number.isSafeInteger(value) || value < 0) throw new Error(`Invalid extension value at "${path}.v".`);
+      if (!Number.isSafeInteger(value) || value < 0)
+        throw new Error(`Invalid extension value at "${path}.v".`);
       return new (type as any)(value);
     } else if (unionName === 'MuxedAccount') {
       const line = lineValue(map, path);
@@ -913,7 +1018,8 @@ export class Sep11TxrepEngine {
     } else if (unionName === 'PublicKey') {
       const line = lineValue(map, path);
       if (line) {
-        if (!StrKey.isValidEd25519PublicKey(line.value)) throw new Error(`Invalid public key "${line.value}".`);
+        if (!StrKey.isValidEd25519PublicKey(line.value))
+          throw new Error(`Invalid public key "${line.value}".`);
         return new (type as any)('publicKeyTypeEd25519', StrKey.decodeEd25519PublicKey(line.value));
       }
       switchName = 'publicKeyTypeEd25519';
