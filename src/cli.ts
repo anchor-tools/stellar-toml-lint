@@ -412,6 +412,13 @@ import {
   renderMergeReport,
 } from './classic/accountMergeSimulator.js';
 import {
+  AmmDepositWithdrawSimulator,
+  parseAmount,
+  parsePoolSnapshot,
+  renderAmmReport,
+  type AmmPoolStateInput,
+} from './classic/ammDepositWithdrawSimulator.js';
+import {
   BumpSequenceAnalyzer,
   parseEnvelopeFile,
   parseSequence,
@@ -703,6 +710,15 @@ USAGE
                                          destination) with their Horizon result codes
                                          and an ordered cleanup plan. Exit 1 when the
                                          account cannot be merged yet
+  stellar-toml-lint simulate-lp-op --xdr <envelope_xdr> --pool-id <id>
+                              [--pool-snapshot <file>] [--horizon <url>]
+                              [--reserve-a <amount>] [--reserve-b <amount>]
+                              [--total-shares <amount>] [--xdr-file <file>]
+                              [--format text|json]
+                                         Simulate LiquidityPoolDepositOp and
+                                         LiquidityPoolWithdrawOp share math against
+                                         pool reserves following CAP-38 rounding, and
+                                         flag price-bound or zero-minimum sandwich risk
   stellar-toml-lint audit-bump-seq --current-seq <n> --bump-to <m> [--envelopes <glob|dir>]
                               [--account <G...>] [--network public|testnet|futurenet|<passphrase>]
                               [--format text|json]
@@ -2400,6 +2416,94 @@ async function simulateMergeCommand(args: string[]): Promise<number> {
     });
     process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : renderMergeReport(report));
     return report.mergeable ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+async function simulateLpOpCommand(args: string[]): Promise<number> {
+  let envelope: string | undefined;
+  let envelopeFile: string | undefined;
+  let poolId: string | undefined;
+  let snapshotPath: string | undefined;
+  let horizon: string | undefined;
+  let reserveA: string | undefined;
+  let reserveB: string | undefined;
+  let totalShares: string | undefined;
+  let json = false;
+  try {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--xdr') envelope = requireValue(args, ++i, arg);
+      else if (arg === '--xdr-file' || arg === '--file')
+        envelopeFile = requireValue(args, ++i, arg);
+      else if (arg === '--pool-id') poolId = requireValue(args, ++i, arg);
+      else if (arg === '--pool-snapshot') snapshotPath = requireValue(args, ++i, arg);
+      else if (arg === '--horizon') horizon = requireValue(args, ++i, arg);
+      else if (arg === '--reserve-a') reserveA = requireValue(args, ++i, arg);
+      else if (arg === '--reserve-b') reserveB = requireValue(args, ++i, arg);
+      else if (arg === '--total-shares') totalShares = requireValue(args, ++i, arg);
+      else if (arg === '--json') json = true;
+      else if (arg === '--format') {
+        const format = requireValue(args, ++i, arg);
+        if (format !== 'text' && format !== 'json') {
+          process.stderr.write(`Unknown format ${format} for simulate-lp-op\n`);
+          return 2;
+        }
+        json = format === 'json';
+      } else {
+        process.stderr.write(`Unknown option ${arg} for simulate-lp-op\n`);
+        return 2;
+      }
+    }
+
+    if ((envelope === undefined && envelopeFile === undefined) || poolId === undefined) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint simulate-lp-op --xdr <envelope_xdr> --pool-id <id> [--pool-snapshot <file>] [--horizon <url>] [--reserve-a <amount>] [--reserve-b <amount>] [--total-shares <amount>] [--xdr-file <file>] [--format text|json]\n',
+      );
+      return 2;
+    }
+    if (!/^[0-9a-f]{64}$/i.test(poolId)) {
+      process.stderr.write(`${poolId} is not a valid 64-character hex liquidity pool id\n`);
+      return 2;
+    }
+
+    const directProvided = [reserveA, reserveB, totalShares].filter(
+      (value) => value !== undefined,
+    ).length;
+    if (directProvided > 0 && directProvided < 3) {
+      process.stderr.write(
+        '--reserve-a, --reserve-b and --total-shares must be supplied together\n',
+      );
+      return 2;
+    }
+
+    if (envelope === undefined && envelopeFile !== undefined) {
+      envelope = (await readFile(resolve(envelopeFile), 'utf8')).trim();
+    }
+    let pool: AmmPoolStateInput | undefined;
+    if (snapshotPath !== undefined) {
+      const raw: unknown = JSON.parse(await readFile(resolve(snapshotPath), 'utf8'));
+      pool = parsePoolSnapshot(raw, poolId);
+    } else if (directProvided === 3) {
+      pool = {
+        liquidityPoolId: poolId,
+        reserveA: parseAmount(reserveA as string, 'reserveA'),
+        reserveB: parseAmount(reserveB as string, 'reserveB'),
+        totalPoolShares: parseAmount(totalShares as string, 'totalPoolShares'),
+      };
+    }
+
+    const simulator = new AmmDepositWithdrawSimulator(
+      horizon !== undefined ? { horizonUrl: horizon } : {},
+    );
+    const report =
+      pool !== undefined
+        ? simulator.simulate({ envelopeXdr: envelope as string, pool, poolId })
+        : await simulator.run({ envelopeXdr: envelope as string, poolId });
+    process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : renderAmmReport(report));
+    return report.ok ? 0 : 1;
   } catch (error) {
     process.stderr.write(`${message(error)}\n`);
     return 2;
@@ -5275,6 +5379,7 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'audit-compression') return auditCompressionCommand(argv.slice(1));
   if (argv[0] === 'rpc-pool') return rpcPoolCommand(argv.slice(1));
   if (argv[0] === 'simulate-merge') return simulateMergeCommand(argv.slice(1));
+  if (argv[0] === 'simulate-lp-op') return simulateLpOpCommand(argv.slice(1));
   if (argv[0] === 'audit-bump-seq') return auditBumpSeqCommand(argv.slice(1));
   if (argv[0] === 'verify-htlc') return verifyHtlcCommand(argv.slice(1));
   if (argv[0] === 'audit-preauth') return auditPreAuthCommand(argv.slice(1));
