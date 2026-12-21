@@ -21,10 +21,19 @@
  * that throws *while running* is different — that one is contained by the engine
  * so a bad Friday deploy does not stop the pipeline.
  */
-import { readdir, stat } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assertSemanticRule, type SemanticRule } from './semanticRuleEngine.js';
+import {
+  loadPluginCapabilities,
+  PluginSandboxEnforcer,
+  type PluginCapabilityManifest,
+  type SandboxExecution,
+} from '../supply-chain/pluginSandbox.js';
+
+const requireFromHere = createRequire(import.meta.url);
 
 /** Module extensions a rules directory is scanned for. */
 const MODULE_EXTENSION = /\.(?:js|mjs|cjs)$/;
@@ -37,6 +46,11 @@ export interface PluginSources {
   modules?: readonly string[];
   /** Rule ids a plugin may not take, so `--off` keeps naming exactly one rule. */
   reservedIds?: readonly string[];
+  /**
+   * `--sandbox-plugins`: evaluate plugin modules in a capability sandbox with
+   * a deny-all default instead of importing them with full process authority.
+   */
+  sandbox?: boolean;
 }
 
 /** Thrown for a source that cannot be read or holds a rule that cannot be used. */
@@ -59,25 +73,87 @@ export async function loadPluginRules(sources: PluginSources = {}): Promise<Sema
   const reserved = new Set(sources.reservedIds ?? []);
   const loaded: SemanticRule[] = [];
   const owners = new Map<string, string>();
+  const capabilities = new Map<string, PluginCapabilityManifest>();
+
+  const capabilitiesFor = async (directory: string): Promise<PluginCapabilityManifest> => {
+    let manifest = capabilities.get(directory);
+    if (manifest === undefined) {
+      manifest = await loadPluginCapabilities(directory);
+      capabilities.set(directory, manifest);
+    }
+    return manifest;
+  };
 
   for (const dir of dirs) {
     const origin = `--rules-dir ${dir}`;
     for (const file of await ruleModulesIn(dir)) {
-      const module = await importModule(pathToFileURL(file).href, file);
-      collect(module, origin, owners, loaded, reserved);
+      if (sources.sandbox === true) {
+        await loadSandboxed(
+          file,
+          origin,
+          await capabilitiesFor(dirname(file)),
+          owners,
+          loaded,
+          reserved,
+        );
+      } else {
+        const module = await importModule(pathToFileURL(file).href, file);
+        collect(module, origin, owners, loaded, reserved);
+      }
     }
   }
   for (const specifier of modules) {
     const origin = `--plugin ${specifier}`;
-    collect(
-      await importModule(await moduleSpecifier(specifier), specifier),
-      origin,
-      owners,
-      loaded,
-      reserved,
-    );
+    if (sources.sandbox === true) {
+      const file = await sandboxModuleFile(specifier);
+      await loadSandboxed(
+        file,
+        origin,
+        await capabilitiesFor(dirname(file)),
+        owners,
+        loaded,
+        reserved,
+      );
+    } else {
+      collect(
+        await importModule(await moduleSpecifier(specifier), specifier),
+        origin,
+        owners,
+        loaded,
+        reserved,
+      );
+    }
   }
   return loaded;
+}
+
+/**
+ * Reads and evaluates one plugin module in the capability sandbox, then hands
+ * its rule-shaped exports through the same validation and ownership checks as
+ * an ordinary `import()`ed module.
+ */
+async function loadSandboxed(
+  file: string,
+  origin: string,
+  manifest: PluginCapabilityManifest,
+  owners: Map<string, string>,
+  out: SemanticRule[],
+  reserved: ReadonlySet<string>,
+): Promise<void> {
+  let source: string;
+  try {
+    source = await readFile(file, 'utf8');
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new PluginLoadError(`Could not load plugin "${file}": ${detail}`, error);
+  }
+  const enforcer = new PluginSandboxEnforcer({
+    manifest,
+    origin: file,
+    baseDir: dirname(file),
+  });
+  const execution = enforcer.execute(source, file);
+  collectSandboxed(execution, origin, owners, out, reserved);
 }
 
 /**
@@ -105,6 +181,27 @@ function collect(
     }
     owners.set(rule.id, origin);
     out.push(rule);
+  }
+}
+
+/** Adds every rule a sandbox execution exported, wrapped for timed invocation. */
+function collectSandboxed(
+  execution: SandboxExecution,
+  origin: string,
+  owners: Map<string, string>,
+  out: SemanticRule[],
+  reserved: ReadonlySet<string>,
+): void {
+  for (const candidate of execution.candidates) {
+    const rule = assertSemanticRule(candidate, origin);
+    const takenBy = reserved.has(rule.id) ? 'a built-in rule' : owners.get(rule.id);
+    if (takenBy !== undefined) {
+      throw new PluginLoadError(
+        `${origin} exports the rule id "${rule.id}", already used by ${takenBy}.`,
+      );
+    }
+    owners.set(rule.id, origin);
+    out.push(execution.wrap(rule));
   }
 }
 
@@ -162,6 +259,24 @@ async function moduleSpecifier(spec: string): Promise<string> {
   if (looksLikePath) return pathToFileURL(resolve(spec)).href;
   if (await exists(resolve(spec))) return pathToFileURL(resolve(spec)).href;
   return spec;
+}
+
+/**
+ * Resolves a `--plugin` value to a file for sandboxed loading. Unlike
+ * {@link moduleSpecifier}, a bare package name must become a real path because
+ * the sandbox reads source rather than importing the module.
+ */
+async function sandboxModuleFile(spec: string): Promise<string> {
+  const looksLikePath = spec.startsWith('./') || spec.startsWith('../') || isAbsolute(spec);
+  if (looksLikePath) return resolve(spec);
+  const direct = resolve(spec);
+  if (await exists(direct)) return direct;
+  try {
+    return requireFromHere.resolve(spec);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new PluginLoadError(`Could not resolve plugin "${spec}": ${detail}`, error);
+  }
 }
 
 async function importModule(target: string, described: string): Promise<unknown> {
