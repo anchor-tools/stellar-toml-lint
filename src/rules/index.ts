@@ -33,6 +33,8 @@ import { unicodeRules } from '../cst/unicodeValidator.js';
 import { federationSecurityRules } from '../protocols/federationSecurityTester.js';
 import { reverseFederationRules } from '../protocols/reverseFederationVerifier.js';
 import { sep30Rules } from '../protocols/sep30Verifier.js';
+import { sep29Rules } from '../protocols/sep29Verifier.js';
+import { sep46Rules } from '../protocols/sep46MetaValidator.js';
 import { promotionalPricingRules } from '../protocols/promotionalPricingVerifier.js';
 import { sep38CircuitBreakerRules } from '../protocols/sep38CircuitBreaker.js';
 import { sep38DiscrepancyRules } from '../protocols/sep38Discrepancy.js';
@@ -119,6 +121,8 @@ export const allRules: Rule[] = [
   ...federationSecurityRules,
   ...reverseFederationRules,
   ...sep30Rules,
+  ...sep29Rules,
+  ...sep46Rules,
   ...promotionalPricingRules,
   ...sep38CircuitBreakerRules,
   ...sep38DiscrepancyRules,
@@ -208,6 +212,8 @@ export {
   federationSecurityRules,
   reverseFederationRules,
   sep30Rules,
+  sep29Rules,
+  sep46Rules,
   promotionalPricingRules,
   sep38CircuitBreakerRules,
   sep38DiscrepancyRules,

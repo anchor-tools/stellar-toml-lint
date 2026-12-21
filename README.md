@@ -387,6 +387,32 @@ calls through Soroban RPC (`--rpc-url <url>`, or `--fixture <file>` with `wasmBa
 for an offline run) and flags stale, future, misaligned, zero or negative prices, non-monotonic
 history, and TWAPs outside the record range. Exit code `1` on any error.
 
+`verify-sep29 --domain <domain>` reads every account the domain's `stellar.toml` declares
+(`ACCOUNTS` and each currency `issuer`) from Horizon and checks its SEP-29
+`config.memo_required` data entry. Only the single character `1` (base64 `MQ==`) counts:
+`"true"`, `"yes"` or `"1"` with whitespace is an error, because wallets ignore it. Muxed
+(`M...`) accounts are exempt. For each asset whose SEP-6 or SEP-24 `/info` enables withdrawals,
+at least one declared account for it must set the flag. Every finding says which `ManageData`
+operation fixes it. `--mock-fixtures <dir>` runs it offline against recorded responses, and
+`--no-info` skips the `/info` cross-check.
+
+```bash
+stellar-toml-lint verify-sep29 --domain anchor.example.com
+```
+
+`verify-sep46 --wasm <file.wasm>` reads a contract's SEP-46 `contractmetav0` sections (several
+are read as one, in file order; `contractenvmetav0` and `contractspecv0` are never touched) and
+decodes their `SCMetaEntry` XDR. It checks the SEP-55 keys: `home_domain` must be a bare domain and
+`source_repo` must be `github:<user>/<repo>` or an https repository URL. It also checks that
+`rsver`/`rssdkver` are semantic versions, and it flags duplicate keys, malformed entries and
+missing `home_domain`/`source_repo`. A contract with no metadata gets a warning, not a crash.
+`--domain` checks `home_domain` against a domain, and `--contract-id` fetches that domain's
+`stellar.toml` to prove it lists the contract. Without `--contract-id` it runs fully offline.
+
+```bash
+stellar-toml-lint verify-sep46 --wasm token.wasm --contract-id C... --domain example.com
+```
+
 The remaining commands in this section read local JSON or WASM files only; they never contact the network.
 
 ```bash

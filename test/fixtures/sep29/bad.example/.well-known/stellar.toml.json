@@ -1,0 +1,3 @@
+{
+  "body": "TRANSFER_SERVER = \"https://bad.example/sep6\"\n\n[[CURRENCIES]]\ncode = \"USDC\"\nissuer = \"GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG\"\n"
+}

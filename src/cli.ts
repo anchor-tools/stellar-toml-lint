@@ -171,6 +171,8 @@ import {
   renderScorecard,
 } from './protocols/consumerProtectionVerifier.js';
 import { auditSep30Recovery } from './protocols/sep30Verifier.js';
+import { renderSep29Report, verifySep29Domain } from './protocols/sep29Verifier.js';
+import { renderSep46Report, validateSep46ContractMeta } from './protocols/sep46MetaValidator.js';
 import {
   Sep5DerivationVerifier,
   parseSep5Path,
@@ -702,6 +704,14 @@ USAGE
                               [--history <n>] [--now <unix>] [--format text|json]
                                          Validate a SEP-40 Soroban price-oracle contract
                                          spec, simulated price feed, freshness and TWAP
+  stellar-toml-lint verify-sep29 --domain <domain> [--horizon <url>] [--no-info]
+                              [--mock-fixtures <dir>] [--format text|json]
+                                         Check that declared accounts set the SEP-29
+                                         config.memo_required data entry to exactly "1"
+  stellar-toml-lint verify-sep46 --wasm <file.wasm> [--domain <domain>]
+                              [--contract-id <C...>] [--mock-fixtures <dir>] [--format text|json]
+                                         Validate a contract's SEP-46 contractmetav0
+                                         metadata and prove its home_domain ownership
   stellar-toml-lint audit-signature-replay --file <path.wasm> [--format text|json]
                                          Detect signature verification that lacks
                                          nonce, domain separation or expiration
@@ -4965,6 +4975,95 @@ async function auditPreAuthCommand(args: string[]): Promise<number> {
   }
 }
 
+/** `stellar-toml-lint verify-sep29 --domain <domain>` */
+async function verifySep29Command(args: string[]): Promise<number> {
+  let domain: string | undefined;
+  let horizonUrl: string | undefined;
+  let mockFixtures: string | undefined;
+  let checkTransferServers = true;
+  let format = 'text';
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '--domain') domain = requireValue(args, ++i, arg);
+    else if (arg === '--horizon') horizonUrl = requireValue(args, ++i, arg);
+    else if (arg === '--mock-fixtures') mockFixtures = requireValue(args, ++i, arg);
+    else if (arg === '--no-info') checkTransferServers = false;
+    else if (arg === '--format') format = requireValue(args, ++i, arg);
+    else {
+      process.stderr.write(`Unknown option ${arg} for verify-sep29\n`);
+      return 2;
+    }
+  }
+  if (domain === undefined || (format !== 'text' && format !== 'json')) {
+    process.stderr.write(
+      'Usage: stellar-toml-lint verify-sep29 --domain <domain> [--horizon <url>] [--no-info] [--mock-fixtures <dir>] [--format text|json]\n',
+    );
+    return 2;
+  }
+
+  try {
+    const fetchImpl = mockFixtures === undefined ? fetch : createFixtureFetch(mockFixtures);
+    const result = await verifySep29Domain(domain, fetchImpl, {
+      checkTransferServers,
+      ...(horizonUrl === undefined ? {} : { horizonUrl }),
+    });
+    process.stdout.write(
+      format === 'json' ? `${JSON.stringify(result, null, 2)}\n` : renderSep29Report(result),
+    );
+    return result.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/** `stellar-toml-lint verify-sep46 --wasm <file.wasm> [--domain <domain>] [--contract-id <C...>]` */
+async function verifySep46Command(args: string[]): Promise<number> {
+  let wasmPath: string | undefined;
+  let domain: string | undefined;
+  let contractId: string | undefined;
+  let mockFixtures: string | undefined;
+  let format = 'text';
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '--wasm') wasmPath = requireValue(args, ++i, arg);
+    else if (arg === '--domain') domain = requireValue(args, ++i, arg);
+    else if (arg === '--contract-id') contractId = requireValue(args, ++i, arg);
+    else if (arg === '--mock-fixtures') mockFixtures = requireValue(args, ++i, arg);
+    else if (arg === '--format') format = requireValue(args, ++i, arg);
+    else {
+      process.stderr.write(`Unknown option ${arg} for verify-sep46\n`);
+      return 2;
+    }
+  }
+  if (
+    wasmPath === undefined ||
+    (format !== 'text' && format !== 'json') ||
+    (contractId !== undefined && !/^C[A-Z2-7]{55}$/.test(contractId))
+  ) {
+    process.stderr.write(
+      'Usage: stellar-toml-lint verify-sep46 --wasm <file.wasm> [--domain <domain>] [--contract-id <C...>] [--mock-fixtures <dir>] [--format text|json]\n',
+    );
+    return 2;
+  }
+
+  try {
+    const wasm = await readFile(resolve(wasmPath));
+    const fetchImpl = mockFixtures === undefined ? fetch : createFixtureFetch(mockFixtures);
+    const result = await validateSep46ContractMeta(wasm, fetchImpl, {
+      ...(domain === undefined ? {} : { domain }),
+      ...(contractId === undefined ? {} : { contractId }),
+    });
+    process.stdout.write(
+      format === 'json' ? `${JSON.stringify(result, null, 2)}\n` : renderSep46Report(result),
+    );
+    return result.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
 /** `stellar-toml-lint verify-sep40 --contract-id <C...> --rpc-url <url>` */
 async function verifySep40Command(args: string[]): Promise<number> {
   let contractId: string | undefined;
@@ -5148,6 +5247,8 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'audit-preauth') return auditPreAuthCommand(argv.slice(1));
   if (argv[0] === 'verify-sep5') return verifySep5Command(argv.slice(1));
   if (argv[0] === 'verify-sep40') return verifySep40Command(argv.slice(1));
+  if (argv[0] === 'verify-sep29') return verifySep29Command(argv.slice(1));
+  if (argv[0] === 'verify-sep46') return verifySep46Command(argv.slice(1));
   if (argv[0] === 'audit-signature-replay' || argv[0] === '--audit-signature-replay') {
     return auditSignatureReplayCommand(argv.slice(1));
   }

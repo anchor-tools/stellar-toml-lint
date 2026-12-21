@@ -4,6 +4,7 @@
  * runs in other people's CI.
  */
 
+import { parse as parseToml } from 'smol-toml';
 import type { Diagnostic, RuleCategory, RuleOverrides, Severity } from '../types.js';
 
 /** Removes trailing slashes in linear time (no backtracking regular expression). */
@@ -47,6 +48,23 @@ export async function fetchWithTimeout(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Fetches and parses `https://<domain>/.well-known/stellar.toml` through
+ * `fetchImpl`, so `--mock-fixtures` and tests can serve it too. `domain` may
+ * carry a scheme; only its host is used, and always over https.
+ */
+export async function fetchStellarToml(
+  domain: string,
+  fetchImpl: typeof fetch,
+  timeoutMs?: number,
+): Promise<Record<string, unknown>> {
+  const host = new URL(domain.includes('://') ? domain : `https://${domain}`).host;
+  const url = `https://${host}/.well-known/stellar.toml`;
+  const response = await fetchWithTimeout(fetchImpl, url, {}, timeoutMs);
+  if (!response.ok) throw new Error(`Could not fetch ${url}: HTTP ${response.status}`);
+  return parseToml(await response.text()) as Record<string, unknown>;
 }
 
 export function errorMessage(error: unknown): string {
