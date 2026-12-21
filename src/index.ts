@@ -2320,3 +2320,26 @@ export type {
   PaginationVerifierOptions,
   PaginationWalk,
 } from './resilience/paginationVerifier.js';
+
+// Reproducible Build & Tarball Parity Verifier (Issue #779)
+export {
+  ReproducibleBuildVerifier,
+  digestArtifactContent,
+  manifestFromTarball,
+  normalizeArtifactPath,
+  normalizeLineEndings,
+  parseReferenceManifest,
+  renderReproducibleReport,
+  verifyReproducibleBuild,
+} from './supply-chain/reproducibleBuildVerifier.js';
+export type {
+  ManifestFileEntry,
+  ReferenceManifest,
+  ReproducibleBuildOptions,
+  ReproducibleBuildReport,
+  ReproducibleFileResult,
+  ReproducibleFileStatus,
+  ReproducibleFinding,
+  ReproducibleFindingCode,
+  ReproducibleFindingSeverity,
+} from './supply-chain/reproducibleBuildVerifier.js';
