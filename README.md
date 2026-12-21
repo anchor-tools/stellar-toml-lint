@@ -461,6 +461,11 @@ stellar-toml-lint verify-release --sums SHA256SUMS.txt --sig SHA256SUMS.txt.mini
 # Flag typosquatted, lookalike and combosquatted domains in a stellar.toml
 stellar-toml-lint audit-lookalikes stellar.toml --brands brands.json --home-domain example.com
 
+# Check a plugin's npm provenance before loading it
+curl -s https://registry.npmjs.org/-/npm/v1/attestations/@anchor-tools/rules@1.2.0 > attestations.json
+stellar-toml-lint verify-plugin-provenance --bundle attestations.json \
+  --repo 'https://github.com/anchor-tools/*' --package @anchor-tools/rules@1.2.0 \
+  --integrity sha512-... --ref refs/tags/v1.2.0
 ```
 
 Each command takes `--format json` and exits `0` on success, `1` on findings, and `2` on bad usage.
@@ -500,6 +505,19 @@ Each command takes `--format json` and exits `0` on success, `1` on findings, an
   `{ "brands": [...], "publicSuffixes": [...], "includeDefaults": false }`. The same name under
   another suffix (`lobstr.com`) and a brand name with an unknown word (`stellar-wallets.com`) only
   warn; warnings fail under `--strict`.
+- **`verify-plugin-provenance`** checks the Sigstore bundle that `npm publish --provenance` attaches,
+  with `node:crypto` alone (no `cosign`). `--bundle` takes the registry's attestation response, one
+  attestation from it, or a bare bundle. It checks that the Fulcio certificate chains to the trusted
+  root and was valid when Rekor recorded the entry, the DSSE signature over the SLSA v1 statement,
+  Rekor's signed entry timestamp, the RFC 6962 inclusion proof up to the signed checkpoint, and that
+  the Rekor entry recorded this signature, payload and certificate. The statement must name the
+  package (`--package`) and the tarball's SHA-512 (`--tarball` file or `--integrity` from
+  `package-lock.json`, compared with `crypto.timingSafeEqual`), and its workflow must match the
+  certificate. `--repo` is repeatable and takes a repository URL or an owner with `/*`; `--ref`
+  pins the Git ref. Only GitHub Actions provenance from bundles with a signed entry timestamp is
+  accepted, and certificate transparency (SCT) proofs are not checked. The Sigstore public-good
+  trusted root is built in; pass a newer `trusted_root.json` with `--trusted-root` after Sigstore
+  rotates keys.
 
 ### OpenTelemetry trace context audit
 

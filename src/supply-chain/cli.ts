@@ -1,4 +1,5 @@
 /** Command-line front ends for the supply-chain audits. */
+import { createHash } from 'node:crypto';
 import {
   lstatSync,
   mkdirSync,
@@ -37,6 +38,11 @@ import {
   parsePolicySource,
   renderOidcReport,
 } from './oidcWorkloadValidator.js';
+import {
+  NpmProvenanceVerifier,
+  renderNpmProvenanceReport,
+  sha512FromIntegrity,
+} from './npmProvenanceVerifier.js';
 import { printable } from './printable.js';
 import {
   ReleaseSignatureVerifier,
@@ -51,6 +57,7 @@ export const SUPPLY_CHAIN_COMMANDS: ReadonlySet<string> = new Set([
   'audit-icon-clones',
   'verify-release',
   'audit-lookalikes',
+  'verify-plugin-provenance',
 ]);
 
 export const SUPPLY_CHAIN_USAGE = `SUPPLY-CHAIN COMMANDS
@@ -83,6 +90,12 @@ export const SUPPLY_CHAIN_USAGE = `SUPPLY-CHAIN COMMANDS
   stellar-toml-lint audit-lookalikes <stellar.toml> [--brands <catalog.json>]
                           [--home-domain <domain>] [--strict] [--format text|json]
                           Flag typosquatted, lookalike, and combosquatted domains
+  stellar-toml-lint verify-plugin-provenance --bundle <attestations.json>
+                          --repo <url> [--repo <url>...] (--tarball <file.tgz> |
+                          --integrity <sha512-...>) [--package <name@version>]
+                          [--ref <git-ref>] [--trusted-root <trusted_root.json>]
+                          [--format text|json]
+                          Verify an npm package's Sigstore provenance and Rekor proofs
 `;
 
 interface Flags {
@@ -160,6 +173,7 @@ export async function runSupplyChainCommand(command: string, argv: string[]): Pr
   if (command === 'audit-icon-clones') return auditIconClones(argv);
   if (command === 'verify-release') return verifyRelease(argv);
   if (command === 'audit-lookalikes') return auditLookalikes(argv);
+  if (command === 'verify-plugin-provenance') return verifyPluginProvenance(argv);
   const [action, ...rest] = argv;
   if (action === 'create') return createBundle(rest);
   if (action === 'verify') return verifyBundle(rest);
@@ -343,6 +357,49 @@ function auditLookalikes(argv: string[]): number {
   const report = detector.audit(doc, homeDomain === undefined ? {} : { homeDomain });
   emit(flags, report, () => renderLookalikeReport(report, basename(path)));
   return report.ok && !(flags.has('--strict') && report.findings.length > 0) ? 0 : 1;
+}
+
+function verifyPluginProvenance(argv: string[]): number {
+  const command = 'verify-plugin-provenance';
+  const flags = parseFlags(argv, [
+    '--bundle',
+    '--repo',
+    '--tarball',
+    '--integrity',
+    '--package',
+    '--ref',
+    '--trusted-root',
+  ]);
+  const bundlePath = required(flags, '--bundle', command);
+  const repositories = flags.many('--repo');
+  if (repositories.length === 0) throw new Error(`${command} requires --repo.`);
+  const tarball = flags.one('--tarball');
+  const integrity = flags.one('--integrity');
+  if ((tarball === undefined) === (integrity === undefined)) {
+    throw new Error(`${command} requires either --tarball or --integrity.`);
+  }
+  const sha512 =
+    tarball === undefined
+      ? sha512FromIntegrity(integrity as string)
+      : createHash('sha512').update(readFileSync(tarball)).digest();
+  const spec = flags.one('--package');
+  const pkg = spec === undefined ? undefined : /^(@[^@/]+\/[^@/]+|[^@/]+)@([^@/]+)$/.exec(spec);
+  if (spec !== undefined && pkg === null) {
+    throw new Error('--package must be <name>@<version>, such as @anchor-tools/rules@1.2.0.');
+  }
+  const trustedRoot = flags.one('--trusted-root');
+  const ref = flags.one('--ref');
+  const verifier = new NpmProvenanceVerifier({
+    allowedRepositories: repositories,
+    ...(trustedRoot === undefined ? {} : { trustedRoot: parseJsonFile(trustedRoot) }),
+  });
+  const report = verifier.verify(parseJsonFile(bundlePath), {
+    sha512,
+    ...(pkg ? { name: pkg[1] as string, version: pkg[2] as string } : {}),
+    ...(ref === undefined ? {} : { ref }),
+  });
+  emit(flags, report, () => renderNpmProvenanceReport(report, basename(bundlePath)));
+  return report.ok ? 0 : 1;
 }
 
 /** Reads a directory tree into `relative/path` → contents. Symlinks are skipped. */
