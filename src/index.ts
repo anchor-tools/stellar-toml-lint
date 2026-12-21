@@ -1475,6 +1475,28 @@ export type {
 } from './engine/semanticRuleEngine.js';
 export { PluginLoadError, loadPluginRules } from './engine/ruleLoader.js';
 export type { PluginSources } from './engine/ruleLoader.js';
+// Third-party Lint Plugin Capability Manifest & Sandbox Enforcer (Issue #780)
+export {
+  CAPABILITY_MANIFEST_FILENAME,
+  DEFAULT_MAX_EXECUTION_MS,
+  DENY_ALL_CAPABILITIES,
+  MAX_EXECUTION_MS_CAP,
+  PluginCapabilityViolationError,
+  PluginSandboxEnforcer,
+  executePluginInSandbox,
+  loadPluginCapabilities,
+  parsePluginCapabilityManifest,
+  scanPluginSource,
+  transformPluginExports,
+} from './supply-chain/pluginSandbox.js';
+export type {
+  PluginCapabilityManifest,
+  PluginSandboxOptions,
+  PluginStaticFinding,
+  PluginViolationCode,
+  PluginViolationOptions,
+  SandboxExecution,
+} from './supply-chain/pluginSandbox.js';
 
 export { QuorumSetIntersectionAuditor } from './overlay/quorumIntersectionAuditor.js';
 export type {

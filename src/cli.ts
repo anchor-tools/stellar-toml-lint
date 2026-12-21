@@ -487,6 +487,7 @@ interface Cli {
   rules: RuleOverrides;
   rulesDir: string[];
   plugins: string[];
+  sandboxPlugins: boolean;
   preset?: PresetName;
   maxWarnings?: number;
   checkNetwork: boolean;
@@ -806,6 +807,10 @@ OPTIONS
                           its default export, or a list of rules as "rules".
       --plugin <spec>     Load a rule plugin from a module specifier — a path or
                           an installed package name (repeatable)
+      --sandbox-plugins   Evaluate rule plugins in the node:vm capability
+                          sandbox. Deny-all unless plugin.capabilities.json is
+                          present beside the plugin; unacceptable imports and
+                          hooks are rejected explicitly
   -i, --interactive       Full-screen dashboard to walk the findings. Needs a TTY;
                           without one the text reporter is used instead
       --lsp               Run as a Language Server on stdio (diagnostics,
@@ -5221,6 +5226,7 @@ async function main(argv: string[]): Promise<number> {
         dirs: cli.rulesDir,
         modules: cli.plugins,
         reservedIds: allRules.map((rule) => rule.id),
+        sandbox: cli.sandboxPlugins,
       });
     } catch (error) {
       process.stderr.write(`${message(error)}\n`);
@@ -6317,6 +6323,7 @@ function parseArgs(argv: string[], accessible: boolean): Cli | 'handled' {
     rules: {},
     rulesDir: [],
     plugins: [],
+    sandboxPlugins: false,
     checkNetwork: false,
     followLinks: false,
     verifySep10: false,
@@ -6888,6 +6895,10 @@ function parseArgs(argv: string[], accessible: boolean): Cli | 'handled' {
 
       case '--plugin':
         cli.plugins.push(requireValue(argv, ++i, arg));
+        break;
+
+      case '--sandbox-plugins':
+        cli.sandboxPlugins = true;
         break;
 
       case '--preset': {
