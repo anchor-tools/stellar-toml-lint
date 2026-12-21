@@ -610,6 +610,14 @@ export type {
   DriftType,
 } from './gitops/index.js';
 export type { LspCodeAction, LspRange, LspTextEdit, LspWorkspaceEdit } from './lsp/code-actions.js';
+export { createIvms101Rule, validateIvms101Payload } from './compliance/ivms101Validator.js';
+export {
+  createPrincipalsKeybaseRule,
+  lookupKeybaseHandle,
+  validateIdPhotoHash,
+} from './protocols/principalsKeybaseVerifier.js';
+export { createStrkeyValidatorRule, classifyStrkey } from './protocols/sep23StrkeyValidator.js';
+export { createSep39Rule } from './protocols/sep39Verifier.js';
 export {
   auditTomlAuthTree,
   simulateAuthTree,
@@ -1509,6 +1517,28 @@ export type {
 } from './engine/semanticRuleEngine.js';
 export { PluginLoadError, loadPluginRules } from './engine/ruleLoader.js';
 export type { PluginSources } from './engine/ruleLoader.js';
+// Third-party Lint Plugin Capability Manifest & Sandbox Enforcer (Issue #780)
+export {
+  CAPABILITY_MANIFEST_FILENAME,
+  DEFAULT_MAX_EXECUTION_MS,
+  DENY_ALL_CAPABILITIES,
+  MAX_EXECUTION_MS_CAP,
+  PluginCapabilityViolationError,
+  PluginSandboxEnforcer,
+  executePluginInSandbox,
+  loadPluginCapabilities,
+  parsePluginCapabilityManifest,
+  scanPluginSource,
+  transformPluginExports,
+} from './supply-chain/pluginSandbox.js';
+export type {
+  PluginCapabilityManifest,
+  PluginSandboxOptions,
+  PluginStaticFinding,
+  PluginViolationCode,
+  PluginViolationOptions,
+  SandboxExecution,
+} from './supply-chain/pluginSandbox.js';
 
 export { QuorumSetIntersectionAuditor } from './overlay/quorumIntersectionAuditor.js';
 export type {
@@ -1820,6 +1850,25 @@ export type {
   HeartbeatReport,
   HeartbeatWatchdogOptions,
 } from './overlay/heartbeatWatchdog.js';
+// Scheduled Maintenance-Mode Verifier (Issue #775)
+export {
+  MaintenanceModeVerifier,
+  auditMaintenance,
+  parseRetryAfter,
+  renderMaintenanceReport,
+} from './resilience/maintenanceModeVerifier.js';
+export type {
+  MaintenanceAuditReport,
+  MaintenanceEndpointCheck,
+  MaintenanceFinding,
+  MaintenanceFindingCode,
+  MaintenanceFindingSeverity,
+  MaintenanceModeVerifierOptions,
+  RetryAfterParseResult,
+  RetryAfterReason,
+  StatusPageCheck,
+  WellKnownCheck,
+} from './resilience/maintenanceModeVerifier.js';
 export {
   Tier1QuorumAlignmentVerifier,
   parseQuorumConfig,
@@ -2289,3 +2338,50 @@ export type {
   Iso20022Result,
   Iso20022Mapping,
 } from './compliance/iso20022Verifier.js';
+
+// Anchor API Pagination Continuity Verifier (Issue #774)
+export {
+  PaginationContinuityVerifier,
+  auditPagination,
+  compareTransactions,
+  renderPaginationReport,
+  DEFAULT_FULL_PAGE_LIMIT,
+  DEFAULT_MAX_PAGES,
+  DEFAULT_PAGE_SIZES,
+} from './resilience/paginationVerifier.js';
+export type {
+  PaginationAuditReport,
+  PaginationBaseline,
+  PaginationFinding,
+  PaginationFindingCode,
+  PaginationFindingSeverity,
+  PaginationOrder,
+  PaginationPage,
+  PaginationTermination,
+  PaginationTransaction,
+  PaginationVerifierOptions,
+  PaginationWalk,
+} from './resilience/paginationVerifier.js';
+
+// Reproducible Build & Tarball Parity Verifier (Issue #779)
+export {
+  ReproducibleBuildVerifier,
+  digestArtifactContent,
+  manifestFromTarball,
+  normalizeArtifactPath,
+  normalizeLineEndings,
+  parseReferenceManifest,
+  renderReproducibleReport,
+  verifyReproducibleBuild,
+} from './supply-chain/reproducibleBuildVerifier.js';
+export type {
+  ManifestFileEntry,
+  ReferenceManifest,
+  ReproducibleBuildOptions,
+  ReproducibleBuildReport,
+  ReproducibleFileResult,
+  ReproducibleFileStatus,
+  ReproducibleFinding,
+  ReproducibleFindingCode,
+  ReproducibleFindingSeverity,
+} from './supply-chain/reproducibleBuildVerifier.js';

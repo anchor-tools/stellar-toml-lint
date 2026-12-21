@@ -41,7 +41,22 @@ import {
   renderFeeVersionMarkdown,
 } from './horizon/rpcFeeVersionTester.js';
 import { AUDIT_COMMANDS, runAuditCommand } from './horizon/auditCommands.js';
-import { assertKnownRule, loadConfig } from './config.js';
+import { assertKnownRule, loadConfig, parseConfig } from './config.js';
+import {
+  IncrementalLintCache,
+  computeContentHash,
+  computeConfigHash,
+  computeMetadataHash,
+  isCacheBypassed,
+  DEFAULT_CACHE_LOCATION,
+  DEFAULT_CACHE_STRATEGY,
+  type CacheStrategy,
+} from './cli/lintCache.js';
+import {
+  MonorepoWorkspaceDiscovery,
+  formatWorkspaceSummaryTable,
+  type WorkspaceDiscoveryResult,
+} from './cli/workspaceDiscovery.js';
 import { loadPluginRules } from './engine/ruleLoader.js';
 import { lint, lintDomain, finalize, followTomlPointers } from './lint.js';
 import { checkNetworkAccounts } from './network-checks.js';
@@ -93,6 +108,11 @@ import {
   formatText,
   formatUnixErrorformat,
 } from './reporters.js';
+import {
+  formatAccessible,
+  formatAccessibleBrief,
+  formatAccessibleSummary,
+} from './reporters/accessible.js';
 import { applyFixes } from './fix.js';
 import { RuleExplainer } from './cli/ruleExplainer.js';
 import {
@@ -299,10 +319,27 @@ import { auditDockerfile, renderContainerReport } from './gitops/containerAudito
 import { IacDeploymentValidator } from './gitops/iacValidator.js';
 import { DEFAULT_HORIZON_URL, SponsorshipPoolWatchdog } from './gitops/sponsorshipWatchdog.js';
 import {
+  PaginationContinuityVerifier,
+  renderPaginationReport,
+  type PaginationOrder,
+} from './resilience/paginationVerifier.js';
+import {
+  ReproducibleBuildVerifier,
+  renderReproducibleReport,
+} from './supply-chain/reproducibleBuildVerifier.js';
+import {
+  MaintenanceModeVerifier,
+  renderMaintenanceReport,
+} from './resilience/maintenanceModeVerifier.js';
+import {
   renderProvenanceReport,
   verifySlsaProvenance,
   type SlsaLevel,
 } from './gitops/slsaVerifier.js';
+import { validateIvms101Payload } from './compliance/ivms101Validator.js';
+import { createPrincipalsKeybaseRule } from './protocols/principalsKeybaseVerifier.js';
+import { classifyStrkey } from './protocols/sep23StrkeyValidator.js';
+import { createSep39Rule } from './protocols/sep39Verifier.js';
 import { allRules, IAC_DEPLOYMENT_RULE } from './rules/index.js';
 import { PRESETS, resolvePreset, type PresetName } from './presets.js';
 import { generateBadgeSvg, generateShieldsEndpoint } from './generators/badge.js';
@@ -330,6 +367,7 @@ import { getTomlJsonSchema } from './schema.js';
 import { runCloudKmsSignerCheck, type KmsThresholdLevel } from './gitops/kmsSignerCoordinator.js';
 import { formatKmsSignerReport } from './gitops/kmsReport.js';
 import { KmsError } from './gitops/kmsTypes.js';
+import type { Diagnostic, LintOptions, LintResult, RuleOverrides, RuleContext } from './types.js';
 import {
   DriftDetectionError,
   GitOpsDriftDetector,
@@ -356,7 +394,6 @@ import {
   SUPPLY_CHAIN_COMMANDS,
   SUPPLY_CHAIN_USAGE,
 } from './supply-chain/cli.js';
-import type { Diagnostic, LintOptions, LintResult, RuleOverrides } from './types.js';
 import type { SemanticRule } from './engine/semanticRuleEngine.js';
 import {
   AuditHistoryWarehouse,
@@ -443,10 +480,20 @@ interface Cli {
   watch?: boolean;
   color?: boolean;
   quiet: boolean;
+  accessible: boolean;
+  accessibleBrief?: boolean;
+  cache?: boolean;
+  cacheLocation?: string;
+  cacheStrategy?: CacheStrategy;
+  noCache?: boolean;
+  verbose?: boolean;
+  workspaces?: boolean;
+  workspace?: string;
   showHelp: boolean;
   rules: RuleOverrides;
   rulesDir: string[];
   plugins: string[];
+  sandboxPlugins: boolean;
   preset?: PresetName;
   maxWarnings?: number;
   checkNetwork: boolean;
@@ -454,6 +501,10 @@ interface Cli {
   auditIac?: string;
   followLinks: boolean;
   verifySep10: boolean;
+  verifyIvms101?: boolean;
+  verifyPrincipals?: boolean;
+  inspectStrkey?: boolean;
+  verifySep39?: boolean;
   auditQuotes: boolean;
   auditUnicodeSecurity: boolean;
   auditConsumerProtection: boolean;
@@ -576,6 +627,11 @@ USAGE
                                          Verify reserve attestation PDFs, checksums and freshness
   stellar-toml-lint verify-archive-gpg --url <archive-url> --pubkey <key-file>
                                          Verify the latest ledger checkpoint's detached GPG signature
+  stellar-toml-lint verify-reproducible --local <dir> --manifest <manifest.json>
+                                         [--tarball <file.tgz>] [--json]
+                                         Compare a local build with a reference
+                                         SHA-256 manifest or npm tarball and scan
+                                         for non-deterministic artifacts
   stellar-toml-lint refactor <file> [--deduplicate-assets] [--split]
                                     [--max-bytes <n>] [--out-dir <dir>] [--write]
                                           Deduplicate assets / split a large stellar.toml
@@ -692,6 +748,16 @@ USAGE
   stellar-toml-lint audit-tls --domain <domain> [--format text|json]
   stellar-toml-lint audit-flood-policy --host <host> [--admin-port <port>] [--format text|json]
                                          Audit SSL/TLS renewal and OCSP stapling health
+  stellar-toml-lint audit-pagination --url <endpoint> [--limit 5] [--order asc|desc]
+                                         [--max-pages 50] [--timeout <ms>] [--json]
+                                         Walk a paginated SEP-6/24 or Horizon endpoint
+                                         and verify cursor continuity across page sizes
+  stellar-toml-lint audit-maintenance --domain <domain> [--endpoint <url>]...
+                                         [--status-page <url>] [--timeout <ms>]
+                                         [--cors-origin <origin>] [--json]
+                                         Verify SEP maintenance HTTP 503,
+                                         Retry-After, CORS, no-store and
+                                         stellar.toml availability
   stellar-toml-lint audit-key-separation --domain <domain> [--horizon <url>]
                                          [--format text|json]
                                          Map every public key in the file to its roles
@@ -760,6 +826,10 @@ OPTIONS
                           its default export, or a list of rules as "rules".
       --plugin <spec>     Load a rule plugin from a module specifier — a path or
                           an installed package name (repeatable)
+      --sandbox-plugins   Evaluate rule plugins in the node:vm capability
+                          sandbox. Deny-all unless plugin.capabilities.json is
+                          present beside the plugin; unacceptable imports and
+                          hooks are rejected explicitly
   -i, --interactive       Full-screen dashboard to walk the findings. Needs a TTY;
                           without one the text reporter is used instead
       --lsp               Run as a Language Server on stdio (diagnostics,
@@ -789,6 +859,25 @@ OPTIONS
                           vendor section. Also read from "knownKeys" in
                           .stellartomlrc.json.
   -q, --quiet             Report errors only
+      --accessible        Screen-reader friendly output: plain prose with no
+                          box-drawing characters, emoji, or colour-only
+                          severity cues. On when ACCESSIBLE=1 is set
+      --accessible-brief  --accessible without suggestion or spec lines
+      --cache             Enable the incremental content-hash lint cache
+                          (stored in .stellartomllintcache)
+      --cache-location <path>
+                          Path to the cache file (default: .stellartomllintcache)
+      --cache-strategy <s>
+                          Cache strategy: content (SHA-256 of file, default) or
+                          metadata (file size and mtime)
+      --no-cache          Disable the lint cache entirely (also bypassed for
+                          --domain and --check-network)
+      --verbose           Report cache hit/miss counts on stderr
+      --workspaces        Auto-discover workspace packages from pnpm-workspace.yaml,
+                          package.json workspaces, or Cargo.toml [workspace],
+                          lint every stellar.toml / *.stellar.toml in parallel,
+                          and print a per-package summary table
+      --workspace <name>  Limit --workspaces to packages matching name or path
       --show-help-urls    Print the spec link for each finding
       --no-suggestions    Hide diagnostic suggestions in the output
       --health-check      Ping declared endpoint URLs to ensure they are live
@@ -1797,6 +1886,229 @@ async function auditWasmSimd(args: string[]): Promise<number> {
     const report = auditWasmBinary(bytes, { file });
     process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : renderSimdReport(report));
     return report.findings.some((finding) => finding.severity === 'error') ? 1 : 0;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+const AUDIT_MAINTENANCE_USAGE = `stellar-toml-lint audit-maintenance --domain <domain> [options]
+
+Verify anchor maintenance-mode responses: HTTP 503, RFC 9110 Retry-After,
+Cache-Control: no-store, preserved CORS headers, structured JSON body and
+continued /.well-known/stellar.toml availability.
+
+OPTIONS
+      --domain <domain>      Anchor domain or base URL (required)
+      --endpoint <url>       Maintenance endpoint to probe (repeatable)
+      --status-page <url>    Status page URL to check
+      --timeout <ms>         Per-request timeout in milliseconds (default: 5000)
+      --cors-origin <origin> Expected Access-Control-Allow-Origin value
+      --json                 Print the structured report as JSON
+`;
+
+/** `stellar-toml-lint audit-maintenance --domain <domain>` */
+async function auditMaintenanceCommand(args: string[]): Promise<number> {
+  let domain: string | undefined;
+  const endpoints: string[] = [];
+  let statusPageUrl: string | undefined;
+  let timeoutMs: number | undefined;
+  let corsOrigin: string | undefined;
+  let json = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '-h' || arg === '--help') {
+      process.stdout.write(AUDIT_MAINTENANCE_USAGE);
+      return 0;
+    } else if (arg === '--domain') domain = requireValue(args, ++i, arg);
+    else if (arg === '--endpoint') endpoints.push(requireValue(args, ++i, arg));
+    else if (arg === '--status-page') statusPageUrl = requireValue(args, ++i, arg);
+    else if (arg === '--timeout') {
+      const value = Number(requireValue(args, ++i, arg));
+      if (!Number.isInteger(value) || value < 1) {
+        process.stderr.write('--timeout expects a positive integer number of milliseconds.\n');
+        return 2;
+      }
+      timeoutMs = value;
+    } else if (arg === '--cors-origin') corsOrigin = requireValue(args, ++i, arg);
+    else if (arg === '--json') json = true;
+    else {
+      process.stderr.write(`Unknown option ${arg} for audit-maintenance\n`);
+      return 2;
+    }
+  }
+
+  if (domain === undefined) {
+    process.stderr.write(AUDIT_MAINTENANCE_USAGE);
+    return 2;
+  }
+
+  try {
+    const verifier = new MaintenanceModeVerifier(fetch, {
+      ...(endpoints.length > 0 ? { endpoints } : {}),
+      ...(statusPageUrl !== undefined ? { statusPageUrl } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(corsOrigin !== undefined ? { corsOrigin } : {}),
+    });
+    const report = await verifier.verify(domain);
+    process.stdout.write(
+      json ? `${JSON.stringify(report, null, 2)}\n` : renderMaintenanceReport(report),
+    );
+    return report.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+const AUDIT_PAGINATION_USAGE = `stellar-toml-lint audit-pagination --url <endpoint> [options]
+
+Walk a paginated SEP-6/SEP-24 /transactions or Horizon endpoint and verify
+cursor continuity, duplicate-free pages, monotonic ordering and total counts.
+
+OPTIONS
+      --url <endpoint>    Paginated transactions endpoint (required)
+      --limit <n>         Page size to walk (default: 2, 5 and 10)
+      --order asc|desc    Expected ordering (default: URL order or asc)
+      --max-pages <n>     Hard page-walk cap per page size (default: 50)
+      --timeout <ms>      Per-request timeout in milliseconds (default: 5000)
+      --token <jwt>       SEP-10 Bearer token for authenticated endpoints
+      --json              Print the structured report as JSON
+`;
+
+/** `stellar-toml-lint audit-pagination --url <endpoint> [--limit 5]` */
+async function auditPaginationCommand(args: string[]): Promise<number> {
+  let url: string | undefined;
+  let limit: number | undefined;
+  let order: PaginationOrder | undefined;
+  let maxPages: number | undefined;
+  let timeoutMs: number | undefined;
+  let token: string | undefined;
+  let json = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '-h' || arg === '--help') {
+      process.stdout.write(AUDIT_PAGINATION_USAGE);
+      return 0;
+    } else if (arg === '--url') url = requireValue(args, ++i, arg);
+    else if (arg === '--limit') {
+      const value = Number(requireValue(args, ++i, arg));
+      if (!Number.isInteger(value) || value < 1) {
+        process.stderr.write('--limit expects a positive integer.\n');
+        return 2;
+      }
+      limit = value;
+    } else if (arg === '--order') {
+      const value = requireValue(args, ++i, arg);
+      if (value !== 'asc' && value !== 'desc') {
+        process.stderr.write('--order expects asc or desc.\n');
+        return 2;
+      }
+      order = value;
+    } else if (arg === '--max-pages') {
+      const value = Number(requireValue(args, ++i, arg));
+      if (!Number.isInteger(value) || value < 1) {
+        process.stderr.write('--max-pages expects a positive integer.\n');
+        return 2;
+      }
+      maxPages = value;
+    } else if (arg === '--timeout') {
+      const value = Number(requireValue(args, ++i, arg));
+      if (!Number.isInteger(value) || value < 1) {
+        process.stderr.write('--timeout expects a positive integer number of milliseconds.\n');
+        return 2;
+      }
+      timeoutMs = value;
+    } else if (arg === '--token') token = requireValue(args, ++i, arg);
+    else if (arg === '--json') json = true;
+    else {
+      process.stderr.write(`Unknown option ${arg} for audit-pagination\n`);
+      return 2;
+    }
+  }
+
+  if (url === undefined) {
+    process.stderr.write(AUDIT_PAGINATION_USAGE);
+    return 2;
+  }
+
+  try {
+    const verifier = new PaginationContinuityVerifier(fetch, {
+      ...(limit !== undefined ? { pageSizes: [limit] } : {}),
+      ...(order !== undefined ? { order } : {}),
+      ...(maxPages !== undefined ? { maxPages } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      ...(token !== undefined ? { token } : {}),
+    });
+    const report = await verifier.verify(url);
+    process.stdout.write(
+      json ? `${JSON.stringify(report, null, 2)}\n` : renderPaginationReport(report),
+    );
+    return report.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+const VERIFY_REPRODUCIBLE_USAGE = `stellar-toml-lint verify-reproducible --local <dir> [options]
+
+Compare a local build directory against a reference SHA-256 manifest or an npm
+.tgz tarball. Paths and line endings are normalised; extra, missing and modified
+files plus embedded timestamps, absolute paths and volatile source maps fail.
+
+OPTIONS
+      --local <dir>          Local build directory, e.g. dist (required)
+      --manifest <file>      Reference SHA-256 manifest JSON
+      --tarball <file.tgz>   Reference gzipped npm tarball (alternative to manifest)
+      --json                 Print the structured report as JSON
+`;
+
+/** `stellar-toml-lint verify-reproducible --local <dir> --manifest <manifest.json>` */
+async function verifyReproducibleCommand(args: string[]): Promise<number> {
+  let localDir: string | undefined;
+  let manifestPath: string | undefined;
+  let tarballPath: string | undefined;
+  let json = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '-h' || arg === '--help') {
+      process.stdout.write(VERIFY_REPRODUCIBLE_USAGE);
+      return 0;
+    } else if (arg === '--local') localDir = requireValue(args, ++i, arg);
+    else if (arg === '--manifest') manifestPath = requireValue(args, ++i, arg);
+    else if (arg === '--tarball') tarballPath = requireValue(args, ++i, arg);
+    else if (arg === '--json') json = true;
+    else {
+      process.stderr.write(`Unknown option ${arg} for verify-reproducible\n`);
+      return 2;
+    }
+  }
+
+  if (localDir === undefined || (manifestPath === undefined && tarballPath === undefined)) {
+    process.stderr.write(VERIFY_REPRODUCIBLE_USAGE);
+    return 2;
+  }
+
+  try {
+    const options: {
+      localDir: string;
+      manifest?: unknown;
+      tarball?: Uint8Array;
+    } = { localDir: resolve(localDir) };
+    if (manifestPath !== undefined) {
+      options.manifest = await readFile(resolve(manifestPath), 'utf8');
+    } else if (tarballPath !== undefined) {
+      options.tarball = new Uint8Array(await readFile(resolve(tarballPath)));
+    }
+    const verifier = new ReproducibleBuildVerifier(options);
+    const report = await verifier.verify();
+    process.stdout.write(
+      json ? `${JSON.stringify(report, null, 2)}\n` : renderReproducibleReport(report),
+    );
+    return report.ok ? 0 : 1;
   } catch (error) {
     process.stderr.write(`${message(error)}\n`);
     return 2;
@@ -4921,6 +5233,9 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'score-diversity') return scoreDiversityCommand(argv.slice(1));
   if (argv[0] === 'trace-scp') return traceScpCommand(argv.slice(1));
   if (argv[0] === 'audit-wasm-simd') return auditWasmSimd(argv.slice(1));
+  if (argv[0] === 'audit-pagination') return auditPaginationCommand(argv.slice(1));
+  if (argv[0] === 'verify-reproducible') return verifyReproducibleCommand(argv.slice(1));
+  if (argv[0] === 'audit-maintenance') return auditMaintenanceCommand(argv.slice(1));
   if (argv[0] === 'audit-bun-compat') return auditBunCompatCommand(argv.slice(1));
   if (argv[0] === 'forensics') return forensicsCommand(argv.slice(1));
   if (argv[0] === 'aggregate-private') return aggregatePrivateCommand(argv.slice(1));
@@ -4980,7 +5295,7 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'export-schema') return exportSchemaCommand(argv.slice(1));
   let cli: Cli;
   try {
-    const parsed = parseArgs(argv);
+    const parsed = parseArgs(argv, parseAccessibleFlag().enabled);
     if (parsed === 'handled') return 0;
     cli = parsed;
   } catch (error) {
@@ -4991,6 +5306,13 @@ async function main(argv: string[]): Promise<number> {
   if (cli.fix && cli.fixInteractive) {
     process.stderr.write(
       'Use either --fix or --fix-interactive, not both.\n\nRun with --help for usage.\n',
+    );
+    return 2;
+  }
+
+  if (cli.workspaces && cli.fixInteractive) {
+    process.stderr.write(
+      '--fix-interactive cannot be combined with --workspaces; use --fix for batch fixes.\n\nRun with --help for usage.\n',
     );
     return 2;
   }
@@ -5078,6 +5400,7 @@ async function main(argv: string[]): Promise<number> {
         dirs: cli.rulesDir,
         modules: cli.plugins,
         reservedIds: allRules.map((rule) => rule.id),
+        sandbox: cli.sandboxPlugins,
       });
     } catch (error) {
       process.stderr.write(`${message(error)}\n`);
@@ -5111,6 +5434,7 @@ async function main(argv: string[]): Promise<number> {
     // Project defaults from .stellartomlrc.json, overridden by any CLI flag.
     let strict = cli.strict;
     let maxWarnings = cli.maxWarnings;
+    let workspaceDiscovery: WorkspaceDiscoveryResult | undefined;
 
     let harRecorder: HarReplayEngine | undefined;
     try {
@@ -5166,6 +5490,76 @@ async function main(argv: string[]): Promise<number> {
             result: auditor.audit(source, { strict: cli.strict, rules: cli.rules }),
           });
         }
+      } else if (cli.workspaces) {
+        const startDir =
+          cli.paths[0] !== undefined && cli.paths[0] !== '-'
+            ? resolve(cli.paths[0])
+            : process.cwd();
+        const discovery = new MonorepoWorkspaceDiscovery({
+          root: startDir,
+          ...(cli.workspace === undefined ? {} : { filter: cli.workspace }),
+        });
+        workspaceDiscovery = await discovery.discover();
+        if (workspaceDiscovery.manifestType === 'none') {
+          throw new Error(
+            `No workspace manifest found in ${workspaceDiscovery.root} or its parents. Expected pnpm-workspace.yaml, package.json workspaces, or Cargo.toml [workspace].`,
+          );
+        }
+        if (cli.workspace !== undefined && workspaceDiscovery.packages.length === 0) {
+          throw new Error(`No workspace matched "${cli.workspace}" in ${workspaceDiscovery.root}.`);
+        }
+
+        const work: { file: string; config: ReturnType<typeof parseConfig> }[] = [];
+        const coveredFiles = new Set<string>();
+        for (const pkg of workspaceDiscovery.packages) {
+          const config = parseConfig(
+            join(pkg.path, '.stellartomlrc.json'),
+            JSON.stringify(pkg.config ?? {}),
+            pluginRuleIds,
+          );
+          strict = strict || config.strict;
+          maxWarnings ??= config.maxWarnings;
+          for (const file of pkg.tomlFiles) {
+            coveredFiles.add(resolve(file));
+            work.push({ file, config });
+          }
+        }
+
+        const rootFiles = workspaceDiscovery.allTomlFiles.filter(
+          (file) => !coveredFiles.has(resolve(file)),
+        );
+        if (rootFiles.length > 0) {
+          const config = await loadConfig(workspaceDiscovery.root, pluginRuleIds);
+          strict = strict || config.strict;
+          maxWarnings ??= config.maxWarnings;
+          for (const file of rootFiles) work.push({ file, config });
+        }
+
+        const workspaceResults = await Promise.all(
+          work.map(async ({ file, config }) => {
+            const fileStrict = cli.strict || config.strict;
+            const rules = { ...config.rules, ...cli.rules };
+            const lintOptions = {
+              strict: fileStrict,
+              rules,
+              checkNetwork: cli.checkNetwork,
+              ...(cli.domain === undefined ? {} : { domain: cli.domain }),
+              ...pluginOptions,
+            };
+            let source = await readFile(file, 'utf8');
+            let fileResult = lint(source, lintOptions);
+            if (cli.fix) {
+              const fixed = applyFixes(source, fileResult.diagnostics);
+              if (fixed !== source) {
+                await writeFile(file, fixed, 'utf8');
+                source = fixed;
+                fileResult = lint(source, lintOptions);
+              }
+            }
+            return { name: file, result: fileResult, source };
+          }),
+        );
+        results.push(...workspaceResults);
       } else if (cli.domain && cli.paths.length === 0) {
         const config = await loadConfig(process.cwd(), pluginRuleIds);
         strict = strict || config.strict;
@@ -5267,6 +5661,23 @@ async function main(argv: string[]): Promise<number> {
         results.push({ name: cli.domain, result: domainResult });
       } else {
         const paths = await expandInputs(cli.paths.length > 0 ? cli.paths : [DEFAULT_PATH]);
+        const cacheRequested = cli.cache === true || cli.cacheLocation !== undefined;
+        const cacheBypassed = isCacheBypassed({
+          ...(cli.domain === undefined ? {} : { domain: cli.domain }),
+          ...(cli.noCache === undefined ? {} : { noCache: cli.noCache }),
+          ...(cli.cache === undefined ? {} : { cache: cli.cache }),
+          checkNetwork: cli.checkNetwork,
+        });
+        const lintCache =
+          cacheRequested && !cacheBypassed
+            ? new IncrementalLintCache({
+                location: cli.cacheLocation ?? DEFAULT_CACHE_LOCATION,
+                strategy: cli.cacheStrategy ?? DEFAULT_CACHE_STRATEGY,
+                version: VERSION,
+              })
+            : null;
+        if (lintCache) await lintCache.load();
+
         for (const path of paths) {
           const config = await loadConfig(
             path === '-' ? process.cwd() : dirname(resolve(path)),
@@ -5285,7 +5696,34 @@ async function main(argv: string[]): Promise<number> {
             ...(cli.domain ? { domain: cli.domain } : {}),
             ...pluginOptions,
           };
-          let fileResult = lint(source, lintOptions);
+          let cacheHashes: { contentHash: string; configHash: string } | undefined;
+          let cachedResult: LintResult | undefined;
+          if (lintCache && path !== '-') {
+            const contentHash =
+              lintCache.getStrategy() === 'metadata'
+                ? computeMetadataHash(await stat(path))
+                : computeContentHash(source);
+            const configHash = computeConfigHash({
+              rules,
+              strict: fileStrict,
+              maxWarnings: config.maxWarnings ?? cli.maxWarnings,
+              preset: cli.preset,
+              pluginRuleIds,
+              rulesDirs: cli.rulesDir,
+              plugins: cli.plugins,
+            });
+            cacheHashes = { contentHash, configHash };
+            cachedResult = lintCache.get(path, contentHash, configHash);
+          }
+          let fileResult: LintResult;
+          if (cachedResult !== undefined) {
+            fileResult = cachedResult;
+          } else {
+            fileResult = lint(source, lintOptions);
+            if (lintCache && cacheHashes) {
+              lintCache.set(path, cacheHashes.contentHash, cacheHashes.configHash, fileResult);
+            }
+          }
 
           if ((cli.fix || cli.fixInteractive) && path === '-') {
             throw new Error(
@@ -5417,6 +5855,122 @@ async function main(argv: string[]): Promise<number> {
               );
             }
 
+            // Run SEP-23 strkey inspection if requested
+            if (cli.inspectStrkey && fileResult.parsed) {
+              const inspectStrkey = (addr: string) => {
+                const result = classifyStrkey(addr);
+                if (result.valid) {
+                  process.stdout.write(
+                    `  ${addr}: version=${result.version}, type=${result.type}\n`,
+                  );
+                } else {
+                  process.stdout.write(`  ${addr}: invalid - ${result.error}\n`);
+                }
+              };
+
+              // Check ACCOUNTS
+              if (fileResult.parsed.ACCOUNTS && Array.isArray(fileResult.parsed.ACCOUNTS)) {
+                process.stdout.write('ACCOUNTS:\n');
+                fileResult.parsed.ACCOUNTS.forEach((addr, i) => {
+                  process.stdout.write(`  [${i}]: `);
+                  inspectStrkey(addr);
+                });
+              }
+
+              // Check CURRENCIES.issuer
+              if (fileResult.parsed.CURRENCIES && Array.isArray(fileResult.parsed.CURRENCIES)) {
+                process.stdout.write('CURRENCIES issuers:\n');
+                fileResult.parsed.CURRENCIES.forEach((curr, i) => {
+                  if (curr.issuer) {
+                    process.stdout.write(`  [${i}].issuer: `);
+                    inspectStrkey(curr.issuer);
+                  }
+                });
+              }
+
+              // Check CURRENCIES.contract
+              if (fileResult.parsed.CURRENCIES && Array.isArray(fileResult.parsed.CURRENCIES)) {
+                process.stdout.write('CURRENCIES contracts:\n');
+                fileResult.parsed.CURRENCIES.forEach((curr, i) => {
+                  if (curr.contract) {
+                    process.stdout.write(`  [${i}].contract: `);
+                    inspectStrkey(curr.contract);
+                  }
+                });
+              }
+
+              // Check SIGNING_KEY
+              if (fileResult.parsed.SIGNING_KEY) {
+                process.stdout.write('SIGNING_KEY: ');
+                inspectStrkey(fileResult.parsed.SIGNING_KEY);
+              }
+            }
+
+            // Run SEP-39 verification if requested
+            if (cli.verifySep39 && fileResult.parsed) {
+              const rule = createSep39Rule();
+              // Check VALIDATORS for ed25519_signed_payload
+              if (fileResult.parsed.VALIDATORS && Array.isArray(fileResult.parsed.VALIDATORS)) {
+                fileResult.parsed.VALIDATORS.forEach(
+                  (validator: Record<string, unknown>, i: number) => {
+                    if (
+                      validator.ed25519_signed_payload !== undefined &&
+                      typeof validator.ed25519_signed_payload === 'string'
+                    ) {
+                      process.stdout.write(`VALIDATORS[${i}].ed25519_signed_payload: `);
+                      rule.run({
+                        doc: fileResult.parsed,
+                        report: (d: Diagnostic) => {
+                          d.path = d.path
+                            ? `VALIDATORS[${i}].ed25519_signed_payload.${d.path.split('.').pop()}`
+                            : `VALIDATORS[${i}].ed25519_signed_payload`;
+                          process.stdout.write(`${d.rule}: ${d.message}\n`);
+                        },
+                        source: '',
+                        options: {},
+                      } as RuleContext & { report: (d: Diagnostic) => void });
+                    }
+                  },
+                );
+              }
+            }
+
+            // Run IVMS-101 verification if requested
+            if (cli.verifyIvms101 && fileResult.parsed) {
+              const ivms101Payload = fileResult.parsed.IVMS101;
+              if (ivms101Payload !== undefined) {
+                const { valid, diagnostics } = validateIvms101Payload(ivms101Payload);
+                for (const d of diagnostics) {
+                  const path = d.path ? `IVMS101.${d.path.split('.').pop()}` : 'IVMS101';
+                  process.stdout.write(`${d.rule}: ${d.message} [${path}]\n`);
+                }
+                if (!valid) {
+                  process.exitCode = 1;
+                }
+              }
+            }
+
+            // Run PRINCIPALS Keybase verification if requested
+            if (cli.verifyPrincipals && fileResult.parsed) {
+              const principals = fileResult.parsed.PRINCIPALS;
+              if (Array.isArray(principals)) {
+                principals.forEach((principal, i) => {
+                  const rule = createPrincipalsKeybaseRule();
+                  rule.run({
+                    doc: fileResult.parsed,
+                    report: (d: Diagnostic) => {
+                      d.path = d.path
+                        ? `PRINCIPALS[${i}].${d.path.split('.').pop()}`
+                        : `PRINCIPALS[${i}]`;
+                      process.stdout.write(`${d.rule}: ${d.message}\n`);
+                    },
+                    source: '',
+                    options: {},
+                  } as RuleContext & { report: (d: Diagnostic) => void });
+                });
+              }
+            }
+
             if (cli.checkNetwork) {
               networkDiagnostics.push(
                 ...(await checkCollateralGovernance(fileResult.parsed, {
@@ -5488,6 +6042,10 @@ async function main(argv: string[]): Promise<number> {
             result: fileResult,
             source,
           });
+        }
+        if (lintCache) {
+          await lintCache.save();
+          if (cli.verbose) process.stderr.write(`${lintCache.reportStats()}\n`);
         }
       }
     } catch (error) {
@@ -5617,8 +6175,16 @@ async function main(argv: string[]): Promise<number> {
       // set pass?" without anyone counting per-file blocks. Only the text
       // reporter gets it: appending prose to JSON, SARIF, or XML would break the
       // parsers those formats exist for.
-      if (results.length > 1 && cli.format === 'text') {
-        process.stdout.write(formatSummary(results, { color }));
+      if (results.length > 1 && cli.format === 'text' && workspaceDiscovery === undefined) {
+        if (cli.accessible) {
+          process.stdout.write(formatAccessibleSummary(results));
+        } else {
+          process.stdout.write(formatSummary(results, { color }));
+        }
+      }
+
+      if (workspaceDiscovery !== undefined && cli.format === 'text') {
+        process.stdout.write(`${formatWorkspaceSummaryTable(workspaceDiscovery)}\n`);
       }
     }
 
@@ -5876,6 +6442,11 @@ function render(
       });
     }
     case 'text':
+      if (cli.accessible) {
+        return cli.accessibleBrief
+          ? formatAccessibleBrief(result, name)
+          : formatAccessible(result, name);
+      }
       return formatText(result, {
         filename: name,
         color,
@@ -5915,16 +6486,18 @@ function usesPluginSources(argv: string[]): boolean {
   return argv.includes('--rules-dir') || argv.includes('--plugin');
 }
 
-function parseArgs(argv: string[]): Cli | 'handled' {
+function parseArgs(argv: string[], accessible: boolean): Cli | 'handled' {
   const cli: Cli = {
     paths: [],
     format: 'text',
     strict: false,
     quiet: false,
     showHelp: false,
+    accessible,
     rules: {},
     rulesDir: [],
     plugins: [],
+    sandboxPlugins: false,
     checkNetwork: false,
     followLinks: false,
     verifySep10: false,
@@ -6104,6 +6677,40 @@ function parseArgs(argv: string[]): Cli | 'handled' {
         cli.strict = true;
         break;
 
+      case '--cache':
+        cli.cache = true;
+        break;
+
+      case '--cache-location':
+        cli.cacheLocation = requireValue(argv, ++i, arg);
+        break;
+
+      case '--cache-strategy': {
+        const value = requireValue(argv, ++i, arg);
+        if (value !== 'content' && value !== 'metadata') {
+          throw new Error(`Unknown cache strategy "${value}". Expected content or metadata.`);
+        }
+        cli.cacheStrategy = value;
+        break;
+      }
+
+      case '--no-cache':
+        cli.noCache = true;
+        break;
+
+      case '--verbose':
+        cli.verbose = true;
+        break;
+
+      case '--workspaces':
+        cli.workspaces = true;
+        break;
+
+      case '--workspace':
+        cli.workspaces = true;
+        cli.workspace = requireValue(argv, ++i, arg);
+        break;
+
       case '-w':
       case '--watch':
         cli.watch = true;
@@ -6112,6 +6719,15 @@ function parseArgs(argv: string[]): Cli | 'handled' {
       case '-i':
       case '--interactive':
         cli.interactive = true;
+        break;
+
+      case '--accessible':
+        cli.accessible = true;
+        break;
+
+      case '--accessible-brief':
+        cli.accessible = true;
+        cli.accessibleBrief = true;
         break;
 
       case '--no-suggestions':
@@ -6136,6 +6752,22 @@ function parseArgs(argv: string[]): Cli | 'handled' {
 
       case '--verify-sep10':
         cli.verifySep10 = true;
+        break;
+
+      case '--verify-ivms101':
+        cli.verifyIvms101 = true;
+        break;
+
+      case '--verify-principals':
+        cli.verifyPrincipals = true;
+        break;
+
+      case '--inspect-strkey':
+        cli.inspectStrkey = true;
+        break;
+
+      case '--verify-sep39':
+        cli.verifySep39 = true;
         break;
 
       case '--audit-quotes':
@@ -6437,6 +7069,10 @@ function parseArgs(argv: string[]): Cli | 'handled' {
 
       case '--plugin':
         cli.plugins.push(requireValue(argv, ++i, arg));
+        break;
+
+      case '--sandbox-plugins':
+        cli.sandboxPlugins = true;
         break;
 
       case '--preset': {
@@ -7339,6 +7975,23 @@ async function runVerifyLedgerChain(argv: string[]): Promise<number> {
     process.stdout.write(`${lines.join('\n')}\n`);
   }
   return report.ok ? 0 : 1;
+}
+
+interface AccessibleSetting {
+  enabled: boolean;
+}
+
+/**
+ * ACCESSIBLE=1 turns the mode on without the flag, so a screen reader can set
+ * it once in its own environment. The flag is never disabled: NO_COLOR does
+ * not turn accessibility off, because the text words carry the severity.
+ */
+function parseAccessibleFlag(): AccessibleSetting {
+  const enabled =
+    process.env.ACCESSIBLE === '1' ||
+    process.env.ACCESSIBLE === 'true' ||
+    process.env.ACCESSIBLE === 'yes';
+  return { enabled };
 }
 
 function requireValue(argv: string[], index: number, flag: string): string {
