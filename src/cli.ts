@@ -431,6 +431,19 @@ import {
   type PillarWeights,
 } from './analytics/leaderboardAggregator.js';
 import { SignedAttestationEngine } from './analytics/signedAttestation.js';
+import {
+  RedirectChainInspector,
+  renderRedirectTrace,
+} from './resilience/redirectChainInspector.js';
+import { HttpFramingVerifier, renderFramingReports } from './resilience/httpFramingVerifier.js';
+import { CompressionAuditor, renderCompressionReport } from './resilience/decompressionGuard.js';
+import {
+  NetworkMismatchError,
+  RpcFailoverPool,
+  RpcPoolExhaustedError,
+  parseRpcPool,
+  renderPoolSnapshot,
+} from './resilience/rpcFailoverPool.js';
 
 const VERSION = '0.1.0';
 const DEFAULT_PATH = 'stellar.toml';
@@ -666,6 +679,22 @@ USAGE
                               [--rpc-url <url>] [--format text|json]
                                          Parse a Soroban transaction envelope and
                                          render its authorization call tree
+  stellar-toml-lint trace-redirects --url <url> [--method GET|POST] [--max-hops <n>]
+                              [--origin <origin>] [--authorization] [--format text|json]
+                                         Walk a redirect chain hop by hop and report
+                                         loops, downgrades, CORS drops and hazards
+  stellar-toml-lint audit-http-framing (--url <url> | --file <stellar.toml>)
+                              [--max-header-bytes <n>] [--max-body-bytes <n>] [--format text|json]
+                                         Check raw HTTP/1.1 response framing (RFC 9112):
+                                         Content-Length vs chunked, chunk syntax
+  stellar-toml-lint audit-compression --url <url> [--max-decompressed-bytes <n>]
+                              [--max-ratio <n>] [--format text|json]
+                                         Verify Content-Encoding and guard against
+                                         decompression bombs (stellar.toml cap: 100 KB)
+  stellar-toml-lint rpc-pool [--rpc-pool <url1,url2,...>] [--kind horizon|soroban]
+                              [--network public|testnet|futurenet] [--format text|json]
+                                         Probe a Horizon / Soroban RPC failover pool;
+                                         "rpcPool" in .stellartomlrc.json is the default
   stellar-toml-lint simulate-merge --source <G...> --dest <G...> [--horizon <url>]
                               [--source-snapshot <file>] [--dest-snapshot <file>]
                               [--ledger <n>] [--format text|json]
@@ -5241,6 +5270,10 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'aggregate-private') return aggregatePrivateCommand(argv.slice(1));
   if (argv[0] === 'audit-wasm-memory') return auditWasmMemory(argv.slice(1));
   if (argv[0] === 'auth-tree') return authTreeCommand(argv.slice(1));
+  if (argv[0] === 'trace-redirects') return traceRedirectsCommand(argv.slice(1));
+  if (argv[0] === 'audit-http-framing') return auditHttpFramingCommand(argv.slice(1));
+  if (argv[0] === 'audit-compression') return auditCompressionCommand(argv.slice(1));
+  if (argv[0] === 'rpc-pool') return rpcPoolCommand(argv.slice(1));
   if (argv[0] === 'simulate-merge') return simulateMergeCommand(argv.slice(1));
   if (argv[0] === 'audit-bump-seq') return auditBumpSeqCommand(argv.slice(1));
   if (argv[0] === 'verify-htlc') return verifyHtlcCommand(argv.slice(1));
@@ -8980,6 +9013,268 @@ async function verifyDeepLinksCommand(args: string[]): Promise<number> {
   }
 
   return result.valid ? 0 : 1;
+}
+
+/** Parses a positive integer flag value for the resilience commands. */
+function positiveIntFlag(value: string, flag: string): number {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new Error(`${flag} expects a positive integer.`);
+  }
+  return parsed;
+}
+
+/** Shared `--format text|json` / `--json` handling for the resilience commands. */
+function wantsJson(args: string[], index: number, command: string): boolean {
+  const arg = args[index] as string;
+  if (arg === '--json') return true;
+  const format = requireValue(args, index + 1, arg);
+  if (format !== 'text' && format !== 'json') {
+    throw new Error(`Unknown format ${format} for ${command}.`);
+  }
+  return format === 'json';
+}
+
+/** `stellar-toml-lint trace-redirects --url <url> [--method GET|POST] [--max-hops <n>]` */
+async function traceRedirectsCommand(args: string[]): Promise<number> {
+  try {
+    let url: string | undefined;
+    let method: string | undefined;
+    let origin: string | undefined;
+    let maxHops: number | undefined;
+    let timeoutMs: number | undefined;
+    let credentialed = false;
+    let json = false;
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--url') url = requireValue(args, ++i, arg);
+      else if (arg === '--method') method = requireValue(args, ++i, arg);
+      else if (arg === '--origin') origin = requireValue(args, ++i, arg);
+      else if (arg === '--max-hops') maxHops = positiveIntFlag(requireValue(args, ++i, arg), arg);
+      else if (arg === '--timeout') timeoutMs = positiveIntFlag(requireValue(args, ++i, arg), arg);
+      else if (arg === '--authorization') credentialed = true;
+      else if (arg === '--json' || arg === '--format') {
+        json = wantsJson(args, i, 'trace-redirects');
+        if (arg === '--format') i++;
+      } else {
+        process.stderr.write(`Unknown option ${arg} for trace-redirects\n`);
+        return 2;
+      }
+    }
+    if (url === undefined) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint trace-redirects --url <url> [--method GET|POST] [--max-hops <n>] [--origin <origin>] [--authorization] [--timeout <ms>] [--format text|json]\n',
+      );
+      return 2;
+    }
+    const report = await new RedirectChainInspector({
+      ...(method !== undefined ? { method } : {}),
+      ...(origin !== undefined ? { origin } : {}),
+      ...(maxHops !== undefined ? { maxHops } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      credentialed,
+    }).inspect(url);
+    process.stdout.write(
+      json ? `${JSON.stringify(report, null, 2)}\n` : renderRedirectTrace(report),
+    );
+    return report.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/** `stellar-toml-lint audit-http-framing --url <url> | --file <stellar.toml>` */
+async function auditHttpFramingCommand(args: string[]): Promise<number> {
+  try {
+    let url: string | undefined;
+    let file: string | undefined;
+    let maxHeaderBytes: number | undefined;
+    let maxBodyBytes: number | undefined;
+    let timeoutMs: number | undefined;
+    let json = false;
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--url') url = requireValue(args, ++i, arg);
+      else if (arg === '--file') file = requireValue(args, ++i, arg);
+      else if (arg === '--max-header-bytes') {
+        maxHeaderBytes = positiveIntFlag(requireValue(args, ++i, arg), arg);
+      } else if (arg === '--max-body-bytes') {
+        maxBodyBytes = positiveIntFlag(requireValue(args, ++i, arg), arg);
+      } else if (arg === '--timeout')
+        timeoutMs = positiveIntFlag(requireValue(args, ++i, arg), arg);
+      else if (arg === '--json' || arg === '--format') {
+        json = wantsJson(args, i, 'audit-http-framing');
+        if (arg === '--format') i++;
+      } else {
+        process.stderr.write(`Unknown option ${arg} for audit-http-framing\n`);
+        return 2;
+      }
+    }
+    if ((url === undefined) === (file === undefined)) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint audit-http-framing (--url <url> | --file <stellar.toml>) [--max-header-bytes <n>] [--max-body-bytes <n>] [--timeout <ms>] [--format text|json]\n',
+      );
+      return 2;
+    }
+    const verifier = new HttpFramingVerifier({
+      limits: {
+        ...(maxHeaderBytes !== undefined ? { maxHeaderBytes } : {}),
+        ...(maxBodyBytes !== undefined ? { maxBodyBytes } : {}),
+      },
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    });
+    const reports =
+      url !== undefined
+        ? [await verifier.audit(url)]
+        : await verifier.auditToml(await readFile(resolve(file as string), 'utf8'));
+    process.stdout.write(
+      json ? `${JSON.stringify(reports, null, 2)}\n` : renderFramingReports(reports),
+    );
+    return reports.every((report) => report.ok) ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/** `stellar-toml-lint audit-compression --url <url> [--max-decompressed-bytes <n>]` */
+async function auditCompressionCommand(args: string[]): Promise<number> {
+  try {
+    let url: string | undefined;
+    let maxDecompressedBytes: number | undefined;
+    let maxRatio: number | undefined;
+    let timeoutMs: number | undefined;
+    let json = false;
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--url') url = requireValue(args, ++i, arg);
+      else if (arg === '--max-decompressed-bytes') {
+        maxDecompressedBytes = positiveIntFlag(requireValue(args, ++i, arg), arg);
+      } else if (arg === '--max-ratio') {
+        maxRatio = positiveIntFlag(requireValue(args, ++i, arg), arg);
+      } else if (arg === '--timeout')
+        timeoutMs = positiveIntFlag(requireValue(args, ++i, arg), arg);
+      else if (arg === '--json' || arg === '--format') {
+        json = wantsJson(args, i, 'audit-compression');
+        if (arg === '--format') i++;
+      } else {
+        process.stderr.write(`Unknown option ${arg} for audit-compression\n`);
+        return 2;
+      }
+    }
+    if (url === undefined) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint audit-compression --url <url> [--max-decompressed-bytes <n>] [--max-ratio <n>] [--timeout <ms>] [--format text|json]\n',
+      );
+      return 2;
+    }
+    const report = await new CompressionAuditor({
+      ...(maxDecompressedBytes !== undefined ? { maxDecompressedBytes } : {}),
+      ...(maxRatio !== undefined ? { maxRatio } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    }).audit(url);
+    process.stdout.write(
+      json ? `${JSON.stringify(report, null, 2)}\n` : renderCompressionReport(report),
+    );
+    return report.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/** `stellar-toml-lint rpc-pool [--rpc-pool <url1,url2,...>] [--kind horizon|soroban]` */
+async function rpcPoolCommand(args: string[]): Promise<number> {
+  try {
+    let spec: string | undefined;
+    let kind: 'horizon' | 'soroban' = 'horizon';
+    let network: string | undefined;
+    let path: string | undefined;
+    let timeoutMs: number | undefined;
+    let json = false;
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--rpc-pool') spec = requireValue(args, ++i, arg);
+      else if (arg === '--kind') {
+        const value = requireValue(args, ++i, arg);
+        if (value !== 'horizon' && value !== 'soroban') {
+          process.stderr.write(`Unknown kind ${value} for rpc-pool\n`);
+          return 2;
+        }
+        kind = value;
+      } else if (arg === '--network') network = requireValue(args, ++i, arg);
+      else if (arg === '--path') path = requireValue(args, ++i, arg);
+      else if (arg === '--timeout') timeoutMs = positiveIntFlag(requireValue(args, ++i, arg), arg);
+      else if (arg === '--json' || arg === '--format') {
+        json = wantsJson(args, i, 'rpc-pool');
+        if (arg === '--format') i++;
+      } else {
+        process.stderr.write(`Unknown option ${arg} for rpc-pool\n`);
+        return 2;
+      }
+    }
+
+    // The flag wins; otherwise the pool comes from the nearest .stellartomlrc.json.
+    const endpoints =
+      spec !== undefined ? parseRpcPool(spec) : (await loadConfig(process.cwd())).rpcPool;
+    if (endpoints === undefined) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint rpc-pool --rpc-pool <url1,url2,...> [--kind horizon|soroban] [--network public|testnet|futurenet|<passphrase>] [--path <path>] [--timeout <ms>] [--format text|json]\n' +
+          'No pool given: pass --rpc-pool or set "rpcPool" in .stellartomlrc.json.\n',
+      );
+      return 2;
+    }
+
+    const pool = new RpcFailoverPool({
+      endpoints,
+      kind,
+      ...(network !== undefined ? { network } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    });
+    try {
+      const parity = await pool.verifyParity();
+      const response =
+        kind === 'horizon'
+          ? await pool.request(path ?? '/')
+          : await pool.request(path ?? '', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getHealth' }),
+            });
+      const snapshot = pool.snapshot();
+      if (json) {
+        process.stdout.write(
+          `${JSON.stringify(
+            {
+              passphrase: parity.passphrase,
+              servedBy: response.endpoint,
+              status: response.status,
+              latencyMs: response.latencyMs,
+              members: parity.members,
+              snapshot,
+            },
+            null,
+            2,
+          )}\n`,
+        );
+      } else {
+        process.stdout.write(
+          `Network: ${parity.passphrase ?? '(not verified)'}\nServed by ${response.endpoint}: HTTP ${response.status} in ${response.latencyMs}ms\n${renderPoolSnapshot(snapshot)}`,
+        );
+      }
+      return response.ok ? 0 : 1;
+    } catch (error) {
+      if (error instanceof NetworkMismatchError || error instanceof RpcPoolExhaustedError) {
+        process.stderr.write(`${error.name}: ${error.message}\n`);
+        return 1;
+      }
+      throw error;
+    }
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
 }
 
 async function initCommand(args: string[]): Promise<number> {

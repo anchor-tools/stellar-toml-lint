@@ -768,7 +768,8 @@ root, so a repository-level file covers everything beneath it.
 ```
 
 `rules` maps rule ids to `off`, `error`, `warning`, or `info`; `strict` and `maxWarnings` mirror
-`--strict` and `--max-warnings`. CLI flags always override the file, and so does `--preset`. A
+`--strict` and `--max-warnings`. `rpcPool` lists Horizon or Soroban RPC URLs for the
+[`rpc-pool`](#http-resilience-audits) failover pool. CLI flags always override the file, and so does `--preset`. A
 malformed file, an unknown top-level field, or an unknown rule id exits `2` — a config that is
 silently ignored is worse than one that fails, because the team believes the policy is recorded. A
 [rule plugin's](#rule-plugins) id counts as a rule id here, so a third-party check is tuned in this
@@ -1416,6 +1417,57 @@ jobs:
 This catches the failure mode nobody notices: a CDN or hosting change quietly dropping the
 `Access-Control-Allow-Origin` header, which makes the file unreadable to every browser-based wallet
 while looking perfectly fine to `curl`.
+
+### HTTP resilience audits
+
+Four commands check the transport layer in front of an anchor. All of them take `--format text|json`,
+exit `0` when clean, `1` when they find a problem, and `2` on a usage error.
+
+**Redirect chains.** `trace-redirects --url <url>` walks the chain one hop at a time
+(`redirect: "manual"`, 10 requests at most, `--max-hops` to change it), resolves relative `Location`
+headers per RFC 9110, and stops at the first revisited URL. It reports loops, chains longer than
+three redirects, `https:` to `http:` downgrades, `301`/`302` on a `--method POST` endpoint (use `307`
+or `308`), `Access-Control-Allow-Origin` disappearing partway down the chain, and cross-origin hops.
+With `--authorization` (the client sends an `Authorization` header) a cross-origin hop is an error,
+because the header may be forwarded. The probe itself never sends credentials. The output is a
+hop-by-hop trace followed by the direct URL to publish instead.
+
+```bash
+stellar-toml-lint trace-redirects --url https://example.com/.well-known/stellar.toml
+```
+
+**HTTP framing.** `audit-http-framing --url <url>` (or `--file stellar.toml` to audit every endpoint
+the file declares) sends one ordinary `GET` with `Connection: close` over a raw socket and parses the
+response as RFC 9112 requires. It reports `Content-Length` together with `Transfer-Encoding`,
+conflicting duplicate lengths, invalid or oversized chunk sizes, chunk data not followed by CRLF,
+a body that does not match its length, bytes after the final chunk, oversized header blocks, control
+characters in header values, bare LF line endings, and premature EOF, each with an RFC code and a
+proxy hardening hint. It is passive: no smuggling payload is ever sent, and reads are capped in bytes
+and time (`--max-header-bytes`, `--max-body-bytes`, `--timeout`).
+
+**Compression.** `audit-compression --url <url>` fetches without letting the runtime decompress,
+then decodes `gzip`, `deflate`, `br` and (on Node.js versions that ship it) `zstd` through bounded
+streams. Decoding aborts as soon as the output passes `--max-decompressed-bytes` (default 102400, the
+SEP-1 limit for `stellar.toml`) or `--max-ratio` (default 100:1), so a 10 KB bomb cannot grow the heap
+past the cap. It also flags plain text labelled `gzip`, a signature that belongs to another coding, and
+double compression. `SafeDecompressionGuard` is exported from `src/resilience/decompressionGuard.ts`
+for use in your own fetchers; its failures are `DecompressionLimitError` and `ContentEncodingError`.
+
+**RPC failover pool.** `rpc-pool --rpc-pool <url1,url2,...>` builds a prioritised pool of Horizon (or
+`--kind soroban`) endpoints, checks that every member reports the same network passphrase, sends one
+request through it and prints each member's circuit state, latency average and error rate. Each member
+has a `CLOSED`/`OPEN`/`HALF_OPEN` breaker: three consecutive 5xx, timeout or transport failures open
+it, a `429` opens it at once for the `Retry-After` period, and after the cooldown the next request
+probes it first. Routing prefers the lowest `EMA latency x (1 + 4 x error rate) + 25 ms x rank`. A
+member that reports a different network (a Testnet fallback behind a Mainnet primary) raises
+`NetworkMismatchError` and never serves a request; mixed pools are never used silently. Set the pool
+once in `.stellartomlrc.json` instead of passing the flag:
+
+```json
+{ "rpcPool": ["https://horizon.stellar.org", "https://horizon.example.com"] }
+```
+
+`RpcFailoverPool` takes an injectable clock, so cooldowns can be tested without sleeping.
 
 ### GitOps drift detection
 
