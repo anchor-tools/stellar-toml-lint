@@ -10,6 +10,13 @@
  * ```
  */
 export { lint, lintDomain } from './lint.js';
+export { Sep11TxrepEngine, Sep11TxrepError } from './protocols/sep11Txrep.js';
+export type {
+  Sep11TxrepDiagnostic,
+  Sep11TxrepParityReport,
+  Sep11TxrepDecodeResult,
+  Sep11TomlValidationReport,
+} from './protocols/sep11Txrep.js';
 export { DataResidencyAuditor } from './compliance/dataResidencyAuditor.js';
 export type {
   DataResidencyOptions,
@@ -2122,6 +2129,19 @@ export type {
 } from './horizon/friendbotSandbox.js';
 
 export { FeeBumpEnvelopeAuditor, auditFeeBumpEnvelope } from './horizon/feeBumpAuditor.js';
+export { PathPaymentOpVerifier } from './classic/pathPaymentOpVerifier.js';
+export type {
+  PathPaymentAuditOptions,
+  PathPaymentAuditReport,
+  PathPaymentFinding,
+  PathPaymentFindingSeverity,
+  PathPaymentHopSimulation,
+  PathPaymentOperationKind,
+  PathPaymentQuoteSnapshot,
+  PathPaymentSimulation,
+  PathPaymentSimulationInput,
+  DecodedPathPaymentOperation,
+} from './classic/pathPaymentOpVerifier.js';
 export type {
   FeeBumpAuditOptions,
   FeeBumpAuditResult,
