@@ -11,6 +11,17 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `LookalikeDomainDetector` and `audit-lookalikes` command: checks every domain in `stellar.toml`
+  against a catalog of anchor and issuer brands (extend it with `--brands <catalog.json>`) after
+  cutting hosts to their registrable domain, and flags Damerau-Levenshtein typosquats within 2
+  edits, visual-skeleton confusables, Punycode and mixed-script names, combosquats, and an
+  `ORG_URL` that names a brand other than `HOME_DOMAIN`, each with the matched brand and a
+  similarity score (#781).
+- `NpmProvenanceVerifier` and `verify-plugin-provenance` command: verifies the Sigstore bundle an npm
+  package was published with, without `cosign`: the Fulcio certificate chain, the DSSE signature,
+  Rekor's signed entry timestamp, the RFC 6962 inclusion proof up to the signed checkpoint, and an
+  exact match of package name, version, SHA-512 tarball digest, source repository and workflow ref,
+  with an allowlist of source repositories such as `https://github.com/anchor-tools/*` (#782).
 - `Sep46ContractMetaValidator` and `verify-sep46` command: a pure TypeScript WASM custom-section
   scanner and `SCMetaEntry` XDR decoder for `contractmetav0`, validation of the SEP-55
   `home_domain` and `source_repo` keys and the `rsver`/`rssdkver` versions, duplicate-key and

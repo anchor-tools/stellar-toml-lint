@@ -41,6 +41,7 @@ import {
   renderFeeVersionMarkdown,
 } from './horizon/rpcFeeVersionTester.js';
 import { AUDIT_COMMANDS, runAuditCommand } from './horizon/auditCommands.js';
+import { Sep11TxrepEngine } from './protocols/sep11Txrep.js';
 import { assertKnownRule, loadConfig, parseConfig } from './config.js';
 import {
   IncrementalLintCache,
@@ -1244,6 +1245,7 @@ ${SUPPLY_CHAIN_USAGE}`;
 
 const SUBCOMMANDS = new Set([
   ...COMPLIANCE_COMMANDS,
+  'txrep',
   'audit-reserves',
   'audit-rpc-feestats',
   'audit-horizon-assets',
@@ -5375,7 +5377,54 @@ function fixtureFeedWithNow(feed: Sep40FeedSnapshot, now: number | undefined): S
   return now === undefined ? feed : { ...feed, now };
 }
 
+async function runTxrepCli(argv: string[]): Promise<number> {
+  const [command, ...args] = argv;
+  const values = new Map<string, string>();
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg !== '--xdr' && arg !== '--file' && arg !== '--toml' && arg !== '--network') {
+      throw new Error(`Unknown option "${arg}".`);
+    }
+    const value = args[++i];
+    if (!value) throw new Error(`${arg} expects a value.`);
+    values.set(arg, value);
+  }
+  const engine = new Sep11TxrepEngine(
+    values.has('--network') ? { networkPassphrase: values.get('--network') } : {},
+  );
+  if (command === 'encode') {
+    const xdrInput = values.get('--xdr');
+    if (!xdrInput) throw new Error('txrep encode requires --xdr <b64>.');
+    process.stdout.write(engine.encodeXdr(xdrInput));
+    return 0;
+  }
+  if (command === 'verify') {
+    const file = values.get('--file');
+    if (!file) throw new Error('txrep verify requires --file <tx.txt>.');
+    const txrep = await readFile(file, 'utf8');
+    if (values.has('--toml')) {
+      const tomlPath = values.get('--toml') as string;
+      const toml = parseToml(await readFile(tomlPath, 'utf8')) as Record<string, unknown>;
+      const report = engine.validateAgainstToml(txrep, toml);
+      process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+      return report.ok ? 0 : 1;
+    }
+    const report = engine.verify(txrep);
+    process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+    return report.ok ? 0 : 1;
+  }
+  throw new Error(`Unknown txrep subcommand "${String(command)}".`);
+}
+
 async function main(argv: string[]): Promise<number> {
+  if (argv[0] === 'txrep') {
+    try {
+      return await runTxrepCli(argv.slice(1));
+    } catch (error) {
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      return 2;
+    }
+  }
   if (argv[0] === '--mcp') {
     const { StellarTomlMcpServer } = await import('./mcp/server.js');
     const server = new StellarTomlMcpServer();
