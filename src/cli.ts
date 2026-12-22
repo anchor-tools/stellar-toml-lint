@@ -181,6 +181,11 @@ import {
   renderMultiTokenBatchReport,
 } from './protocols/multiTokenBatchValidator.js';
 import {
+  Sep9FieldValidator,
+  buildSep9JsonSchema,
+  renderSep9Report,
+} from './protocols/sep9FieldValidator.js';
+import {
   Sep5DerivationVerifier,
   parseSep5Path,
   renderSep5Report,
@@ -418,6 +423,13 @@ import {
   parseAccountSnapshot,
   renderMergeReport,
 } from './classic/accountMergeSimulator.js';
+import {
+  AmmDepositWithdrawSimulator,
+  parseAmount,
+  parsePoolSnapshot,
+  renderAmmReport,
+  type AmmPoolStateInput,
+} from './classic/ammDepositWithdrawSimulator.js';
 import {
   BumpSequenceAnalyzer,
   parseEnvelopeFile,
@@ -710,6 +722,15 @@ USAGE
                                          destination) with their Horizon result codes
                                          and an ordered cleanup plan. Exit 1 when the
                                          account cannot be merged yet
+  stellar-toml-lint simulate-lp-op --xdr <envelope_xdr> --pool-id <id>
+                              [--pool-snapshot <file>] [--horizon <url>]
+                              [--reserve-a <amount>] [--reserve-b <amount>]
+                              [--total-shares <amount>] [--xdr-file <file>]
+                              [--format text|json]
+                                         Simulate LiquidityPoolDepositOp and
+                                         LiquidityPoolWithdrawOp share math against
+                                         pool reserves following CAP-38 rounding, and
+                                         flag price-bound or zero-minimum sandwich risk
   stellar-toml-lint audit-bump-seq --current-seq <n> --bump-to <m> [--envelopes <glob|dir>]
                               [--account <G...>] [--network public|testnet|futurenet|<passphrase>]
                               [--format text|json]
@@ -736,6 +757,15 @@ USAGE
                                          Verify SEP-5 BIP-39 / SLIP-0010 derivation paths
                                          and the official SEP-5 test vectors without
                                          printing private seeds or secret keys
+  stellar-toml-lint verify-sep9 --schema <file.json> [--required <field,...>]
+                              [--strict-unknown] [--format text|json]
+                                         Validate a SEP-9 KYC payload or anchor field
+                                         declaration against the SEP-9 dictionary,
+                                         E.164, ISO 8601, ISO 3166-1 and BCP-47 formats
+  stellar-toml-lint verify-sep9 --export-schema [--fields <field,...>]
+                              [--additional-properties true|false]
+                                         Export the SEP-9 field subset as JSON Schema
+                                         Draft 2020-12
   stellar-toml-lint verify-sep40 --contract-id <C...> --rpc-url <url>
                               [--history <n>] [--now <unix>] [--format text|json]
                                          Validate a SEP-40 Soroban price-oracle contract
@@ -2421,6 +2451,94 @@ async function simulateMergeCommand(args: string[]): Promise<number> {
     });
     process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : renderMergeReport(report));
     return report.mergeable ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+async function simulateLpOpCommand(args: string[]): Promise<number> {
+  let envelope: string | undefined;
+  let envelopeFile: string | undefined;
+  let poolId: string | undefined;
+  let snapshotPath: string | undefined;
+  let horizon: string | undefined;
+  let reserveA: string | undefined;
+  let reserveB: string | undefined;
+  let totalShares: string | undefined;
+  let json = false;
+  try {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--xdr') envelope = requireValue(args, ++i, arg);
+      else if (arg === '--xdr-file' || arg === '--file')
+        envelopeFile = requireValue(args, ++i, arg);
+      else if (arg === '--pool-id') poolId = requireValue(args, ++i, arg);
+      else if (arg === '--pool-snapshot') snapshotPath = requireValue(args, ++i, arg);
+      else if (arg === '--horizon') horizon = requireValue(args, ++i, arg);
+      else if (arg === '--reserve-a') reserveA = requireValue(args, ++i, arg);
+      else if (arg === '--reserve-b') reserveB = requireValue(args, ++i, arg);
+      else if (arg === '--total-shares') totalShares = requireValue(args, ++i, arg);
+      else if (arg === '--json') json = true;
+      else if (arg === '--format') {
+        const format = requireValue(args, ++i, arg);
+        if (format !== 'text' && format !== 'json') {
+          process.stderr.write(`Unknown format ${format} for simulate-lp-op\n`);
+          return 2;
+        }
+        json = format === 'json';
+      } else {
+        process.stderr.write(`Unknown option ${arg} for simulate-lp-op\n`);
+        return 2;
+      }
+    }
+
+    if ((envelope === undefined && envelopeFile === undefined) || poolId === undefined) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint simulate-lp-op --xdr <envelope_xdr> --pool-id <id> [--pool-snapshot <file>] [--horizon <url>] [--reserve-a <amount>] [--reserve-b <amount>] [--total-shares <amount>] [--xdr-file <file>] [--format text|json]\n',
+      );
+      return 2;
+    }
+    if (!/^[0-9a-f]{64}$/i.test(poolId)) {
+      process.stderr.write(`${poolId} is not a valid 64-character hex liquidity pool id\n`);
+      return 2;
+    }
+
+    const directProvided = [reserveA, reserveB, totalShares].filter(
+      (value) => value !== undefined,
+    ).length;
+    if (directProvided > 0 && directProvided < 3) {
+      process.stderr.write(
+        '--reserve-a, --reserve-b and --total-shares must be supplied together\n',
+      );
+      return 2;
+    }
+
+    if (envelope === undefined && envelopeFile !== undefined) {
+      envelope = (await readFile(resolve(envelopeFile), 'utf8')).trim();
+    }
+    let pool: AmmPoolStateInput | undefined;
+    if (snapshotPath !== undefined) {
+      const raw: unknown = JSON.parse(await readFile(resolve(snapshotPath), 'utf8'));
+      pool = parsePoolSnapshot(raw, poolId);
+    } else if (directProvided === 3) {
+      pool = {
+        liquidityPoolId: poolId,
+        reserveA: parseAmount(reserveA as string, 'reserveA'),
+        reserveB: parseAmount(reserveB as string, 'reserveB'),
+        totalPoolShares: parseAmount(totalShares as string, 'totalPoolShares'),
+      };
+    }
+
+    const simulator = new AmmDepositWithdrawSimulator(
+      horizon !== undefined ? { horizonUrl: horizon } : {},
+    );
+    const report =
+      pool !== undefined
+        ? simulator.simulate({ envelopeXdr: envelope as string, pool, poolId })
+        : await simulator.run({ envelopeXdr: envelope as string, poolId });
+    process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : renderAmmReport(report));
+    return report.ok ? 0 : 1;
   } catch (error) {
     process.stderr.write(`${message(error)}\n`);
     return 2;
@@ -4716,6 +4834,83 @@ function resolveNetworkArg(value: string | undefined): string {
   return value === undefined ? NAMED_NETWORKS.public! : (NAMED_NETWORKS[value] ?? value);
 }
 
+async function verifySep9Command(args: string[]): Promise<number> {
+  let schemaPath: string | undefined;
+  let format: 'text' | 'json' = 'text';
+  let exportSchema = false;
+  let allowUnknown = true;
+  let additionalProperties = true;
+  let required: string[] = [];
+  let fields: string[] | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '--schema') schemaPath = requireValue(args, ++i, arg);
+    else if (arg === '--format') {
+      const value = requireValue(args, ++i, arg);
+      if (value !== 'text' && value !== 'json') {
+        process.stderr.write(`Unknown format ${value} for verify-sep9\n`);
+        return 2;
+      }
+      format = value;
+    } else if (arg === '--json') format = 'json';
+    else if (arg === '--export-schema' || arg === '--json-schema') exportSchema = true;
+    else if (arg === '--strict-unknown') allowUnknown = false;
+    else if (arg === '--additional-properties') {
+      const value = requireValue(args, ++i, arg);
+      if (value !== 'true' && value !== 'false') {
+        process.stderr.write('--additional-properties expects true or false\n');
+        return 2;
+      }
+      additionalProperties = value === 'true';
+    } else if (arg === '--required') {
+      required = requireValue(args, ++i, arg)
+        .split(',')
+        .map((field) => field.trim())
+        .filter((field) => field.length > 0);
+    } else if (arg === '--fields') {
+      fields = requireValue(args, ++i, arg)
+        .split(',')
+        .map((field) => field.trim())
+        .filter((field) => field.length > 0);
+    } else {
+      process.stderr.write(`Unknown option ${arg} for verify-sep9\n`);
+      return 2;
+    }
+  }
+
+  try {
+    if (exportSchema) {
+      const schema = buildSep9JsonSchema({
+        ...(fields === undefined ? {} : { fields }),
+        ...(required.length === 0 ? {} : { required }),
+        additionalProperties,
+      });
+      process.stdout.write(`${JSON.stringify(schema, null, 2)}\n`);
+      return 0;
+    }
+    if (schemaPath === undefined) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint verify-sep9 --schema <file.json> [--required <field,...>] [--strict-unknown] [--format text|json]\n',
+      );
+      return 2;
+    }
+    const raw = await readFile(resolve(schemaPath), 'utf8');
+    const input: unknown = JSON.parse(raw);
+    const report = new Sep9FieldValidator().validate(input, {
+      required,
+      allowUnknown,
+    });
+    process.stdout.write(
+      format === 'json' ? `${JSON.stringify(report, null, 2)}\n` : renderSep9Report(report),
+    );
+    return report.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
 /** `stellar-toml-lint verify-sep5 --path "m/44'/148'/0'" [--self-test]` */
 async function verifySep5Command(args: string[]): Promise<number> {
   let path: string | undefined;
@@ -5469,10 +5664,12 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'audit-compression') return auditCompressionCommand(argv.slice(1));
   if (argv[0] === 'rpc-pool') return rpcPoolCommand(argv.slice(1));
   if (argv[0] === 'simulate-merge') return simulateMergeCommand(argv.slice(1));
+  if (argv[0] === 'simulate-lp-op') return simulateLpOpCommand(argv.slice(1));
   if (argv[0] === 'audit-bump-seq') return auditBumpSeqCommand(argv.slice(1));
   if (argv[0] === 'verify-htlc') return verifyHtlcCommand(argv.slice(1));
   if (argv[0] === 'audit-preauth') return auditPreAuthCommand(argv.slice(1));
   if (argv[0] === 'verify-sep5') return verifySep5Command(argv.slice(1));
+  if (argv[0] === 'verify-sep9') return verifySep9Command(argv.slice(1));
   if (argv[0] === 'verify-sep40') return verifySep40Command(argv.slice(1));
   if (argv[0] === 'verify-sep29') return verifySep29Command(argv.slice(1));
   if (argv[0] === 'verify-sep46') return verifySep46Command(argv.slice(1));
