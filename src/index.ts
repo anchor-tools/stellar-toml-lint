@@ -10,6 +10,13 @@
  * ```
  */
 export { lint, lintDomain } from './lint.js';
+export { Sep11TxrepEngine, Sep11TxrepError } from './protocols/sep11Txrep.js';
+export type {
+  Sep11TxrepDiagnostic,
+  Sep11TxrepParityReport,
+  Sep11TxrepDecodeResult,
+  Sep11TomlValidationReport,
+} from './protocols/sep11Txrep.js';
 export { DataResidencyAuditor } from './compliance/dataResidencyAuditor.js';
 export type {
   DataResidencyOptions,
