@@ -1078,6 +1078,7 @@ export type {
   SpecUnion,
   SpecUnionCase,
 } from './protocols/contractSpec.js';
+export {
   ISO639_1_CODES,
   ISO639_2_CODES,
   SEP9_ALIASES,
