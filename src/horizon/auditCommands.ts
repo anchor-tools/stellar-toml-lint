@@ -7,12 +7,17 @@ import { FeeBumpEnvelopeAuditor } from './feeBumpAuditor.js';
 import { auditOrderbook } from './orderbookAnalyzer.js';
 import { AsyncTxSubmissionVerifier } from './asyncTxVerifier.js';
 import { StellarCoreConfigAuditor } from './stellarCoreConfigAuditor.js';
+import {
+  PathPaymentOpVerifier,
+  type PathPaymentSimulationInput,
+} from '../classic/pathPaymentOpVerifier.js';
 
 export const AUDIT_COMMANDS = new Set([
   'audit-feebump',
   'audit-orderbook',
   'audit-horizon-async',
   'audit-core-cfg',
+  'audit-path-payment',
 ]);
 
 interface ParsedFlags {
@@ -176,6 +181,26 @@ async function runCoreCfg(args: string[]): Promise<number> {
   return writeReport(report, report.ok);
 }
 
+async function runPathPayment(args: string[]): Promise<number> {
+  const flags = parseFlags(args, new Set(['--xdr', '--toml', '--snapshots', '--trusted-asset']));
+  rejectPositionals(flags, 'audit-path-payment');
+  const envelopeXdr = one(flags, '--xdr');
+  if (!envelopeXdr) throw new Error('audit-path-payment requires --xdr <envelope_xdr>.');
+  const tomlPath = one(flags, '--toml');
+  const toml = tomlPath ? await readTomlFile(tomlPath) : undefined;
+  const snapshotsPath = one(flags, '--snapshots');
+  const snapshots = snapshotsPath
+    ? (JSON.parse(await readFile(snapshotsPath, 'utf8')) as PathPaymentSimulationInput)
+    : undefined;
+  const trustedAssets = flags.values.get('--trusted-asset');
+  const report = new PathPaymentOpVerifier().audit(envelopeXdr, {
+    ...(toml !== undefined ? { toml } : {}),
+    ...(trustedAssets !== undefined ? { trustedAssets } : {}),
+    ...(snapshots !== undefined ? { snapshots } : {}),
+  });
+  return writeReport(report, report.ok);
+}
+
 /** Runs an audit subcommand and returns the process exit code. */
 export async function runAuditCommand(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
@@ -189,6 +214,8 @@ export async function runAuditCommand(argv: string[]): Promise<number> {
         return await runHorizonAsync(args);
       case 'audit-core-cfg':
         return await runCoreCfg(args);
+      case 'audit-path-payment':
+        return await runPathPayment(args);
       default:
         throw new Error(`Unknown audit command "${String(command)}".`);
     }
