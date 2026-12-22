@@ -1,0 +1,23 @@
+{
+  "description": "A batch that fails on a negative amount must not leave earlier sub-transfers applied or emit a partial event set.",
+  "payload": {
+    "tokenIds": [1, 2],
+    "recipients": [
+      "GDVEU3DD4KOFECV66VIHWEZOYX4ZKR3WV27L464SIIPOU2IUI3JCZA57",
+      "CADQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQP5KR"
+    ],
+    "amounts": ["100", "-5"]
+  },
+  "events": [
+    {
+      "name": "transfer",
+      "index": 0,
+      "tokenId": 1,
+      "recipient": "GDVEU3DD4KOFECV66VIHWEZOYX4ZKR3WV27L464SIIPOU2IUI3JCZA57",
+      "amount": "100"
+    }
+  ],
+  "reverted": false,
+  "appliedCount": 1,
+  "failedAt": 1
+}

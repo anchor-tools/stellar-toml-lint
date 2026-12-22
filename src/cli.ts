@@ -173,6 +173,13 @@ import {
 import { auditSep30Recovery } from './protocols/sep30Verifier.js';
 import { renderSep29Report, verifySep29Domain } from './protocols/sep29Verifier.js';
 import { renderSep46Report, validateSep46ContractMeta } from './protocols/sep46MetaValidator.js';
+import { renderSep47Report, verifySep47 } from './protocols/sep47Verifier.js';
+import { Sep48AbiComparator, renderSep48Diff } from './protocols/sep48AbiComparator.js';
+import { auditSep50Nft, renderSep50Report } from './protocols/sep50NftAuditor.js';
+import {
+  auditMultiTokenBatch,
+  renderMultiTokenBatchReport,
+} from './protocols/multiTokenBatchValidator.js';
 import {
   Sep5DerivationVerifier,
   parseSep5Path,
@@ -741,6 +748,20 @@ USAGE
                               [--contract-id <C...>] [--mock-fixtures <dir>] [--format text|json]
                                          Validate a contract's SEP-46 contractmetav0
                                          metadata and prove its home_domain ownership
+  stellar-toml-lint verify-sep47 --wasm <file.wasm> [--format text|json]
+                                         Discover and cross-verify SEP-47 interface tags
+                                         against the contract's exported spec
+  stellar-toml-lint verify-sep50 --wasm <file.wasm> [--metadata-url <url>]
+                              [--format text|json]
+                                         Audit a SEP-50 NFT contract interface, standard
+                                         events and token_uri metadata JSON
+  stellar-toml-lint verify-batch-token --wasm <file.wasm> [--format text|json]
+                                         Validate a Soroban multi-token batch-transfer
+                                         interface, payload invariants and event indexing
+  stellar-toml-lint sep48 export --wasm <file.wasm>
+  stellar-toml-lint sep48 diff <old.wasm> <new.wasm> [--format text|json]
+                                         Export contractspecv0 as canonical SEP-48 JSON ABI
+                                         or diff two ABIs; diff exits 1 on breaking changes
   stellar-toml-lint audit-signature-replay --file <path.wasm> [--format text|json]
                                          Detect signature verification that lacks
                                          nonce, domain separation or expiration
@@ -5093,6 +5114,179 @@ async function verifySep46Command(args: string[]): Promise<number> {
   }
 }
 
+/** `stellar-toml-lint verify-sep47 --wasm <file.wasm> [--format text|json]` */
+async function verifySep47Command(args: string[]): Promise<number> {
+  let wasmPath: string | undefined;
+  let format = 'text';
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '--wasm') wasmPath = requireValue(args, ++i, arg);
+    else if (arg === '--format') format = requireValue(args, ++i, arg);
+    else {
+      process.stderr.write(`Unknown option ${arg} for verify-sep47\n`);
+      return 2;
+    }
+  }
+  if (wasmPath === undefined || (format !== 'text' && format !== 'json')) {
+    process.stderr.write(
+      'Usage: stellar-toml-lint verify-sep47 --wasm <file.wasm> [--format text|json]\n',
+    );
+    return 2;
+  }
+  try {
+    const wasm = await readFile(resolve(wasmPath));
+    const result = verifySep47(wasm);
+    process.stdout.write(
+      format === 'json' ? `${JSON.stringify(result, null, 2)}\n` : renderSep47Report(result),
+    );
+    return result.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/** `stellar-toml-lint sep48 export --wasm <file.wasm>` / `sep48 diff <old.wasm> <new.wasm>` */
+async function sep48Command(args: string[]): Promise<number> {
+  const sub = args[0];
+  let wasmPath: string | undefined;
+  let format = 'text';
+  const positional: string[] = [];
+  for (let i = 1; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '--wasm') wasmPath = requireValue(args, ++i, arg);
+    else if (arg === '--format') format = requireValue(args, ++i, arg);
+    else if (arg.startsWith('-')) {
+      process.stderr.write(`Unknown option ${arg} for sep48\n`);
+      return 2;
+    } else {
+      positional.push(arg);
+    }
+  }
+  if (format !== 'text' && format !== 'json') {
+    process.stderr.write(`Unknown format ${format} for sep48\n`);
+    return 2;
+  }
+  const comparator = new Sep48AbiComparator();
+  if (sub === 'export') {
+    if (wasmPath === undefined || positional.length > 0) {
+      process.stderr.write('Usage: stellar-toml-lint sep48 export --wasm <file.wasm>\n');
+      return 2;
+    }
+    try {
+      const wasm = await readFile(resolve(wasmPath));
+      const result = comparator.exportAbi(wasm);
+      if (result.error !== undefined || result.json === undefined) {
+        process.stderr.write(`${result.error ?? 'could not export ABI'}\n`);
+        return 2;
+      }
+      process.stdout.write(`${result.json}\n`);
+      return 0;
+    } catch (error) {
+      process.stderr.write(`${message(error)}\n`);
+      return 2;
+    }
+  }
+  if (sub === 'diff') {
+    if (wasmPath !== undefined || positional.length !== 2) {
+      process.stderr.write('Usage: stellar-toml-lint sep48 diff <old.wasm> <new.wasm>\n');
+      return 2;
+    }
+    try {
+      const oldWasm = await readFile(resolve(positional[0] as string));
+      const newWasm = await readFile(resolve(positional[1] as string));
+      const result = comparator.compareWasm(oldWasm, newWasm);
+      if (result.error !== undefined || result.diff === undefined) {
+        process.stderr.write(`${result.error ?? 'could not diff ABIs'}\n`);
+        return 2;
+      }
+      process.stdout.write(
+        format === 'json'
+          ? `${JSON.stringify(result.diff, null, 2)}\n`
+          : renderSep48Diff(result.diff),
+      );
+      return result.diff.compatible ? 0 : 1;
+    } catch (error) {
+      process.stderr.write(`${message(error)}\n`);
+      return 2;
+    }
+  }
+  process.stderr.write(
+    'Usage: stellar-toml-lint sep48 <export --wasm <file.wasm> | diff <old.wasm> <new.wasm>> [--format text|json]\n',
+  );
+  return 2;
+}
+
+/** `stellar-toml-lint verify-sep50 --wasm <file.wasm> [--metadata-url <url>]` */
+async function verifySep50Command(args: string[]): Promise<number> {
+  let wasmPath: string | undefined;
+  let metadataUrl: string | undefined;
+  let format = 'text';
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '--wasm') wasmPath = requireValue(args, ++i, arg);
+    else if (arg === '--metadata-url') metadataUrl = requireValue(args, ++i, arg);
+    else if (arg === '--format') format = requireValue(args, ++i, arg);
+    else {
+      process.stderr.write(`Unknown option ${arg} for verify-sep50\n`);
+      return 2;
+    }
+  }
+  if (wasmPath === undefined || (format !== 'text' && format !== 'json')) {
+    process.stderr.write(
+      'Usage: stellar-toml-lint verify-sep50 --wasm <file.wasm> [--metadata-url <url>] [--format text|json]\n',
+    );
+    return 2;
+  }
+  try {
+    const wasm = await readFile(resolve(wasmPath));
+    const result = await auditSep50Nft(wasm, fetch, {
+      ...(metadataUrl === undefined ? {} : { metadataUrl }),
+    });
+    process.stdout.write(
+      format === 'json' ? `${JSON.stringify(result, null, 2)}\n` : renderSep50Report(result),
+    );
+    return result.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/** `stellar-toml-lint verify-batch-token --wasm <file.wasm> [--format text|json]` */
+async function verifyBatchTokenCommand(args: string[]): Promise<number> {
+  let wasmPath: string | undefined;
+  let format = 'text';
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '--wasm') wasmPath = requireValue(args, ++i, arg);
+    else if (arg === '--format') format = requireValue(args, ++i, arg);
+    else {
+      process.stderr.write(`Unknown option ${arg} for verify-batch-token\n`);
+      return 2;
+    }
+  }
+  if (wasmPath === undefined || (format !== 'text' && format !== 'json')) {
+    process.stderr.write(
+      'Usage: stellar-toml-lint verify-batch-token --wasm <file.wasm> [--format text|json]\n',
+    );
+    return 2;
+  }
+  try {
+    const wasm = await readFile(resolve(wasmPath));
+    const result = auditMultiTokenBatch(wasm);
+    process.stdout.write(
+      format === 'json'
+        ? `${JSON.stringify(result, null, 2)}\n`
+        : renderMultiTokenBatchReport(result),
+    );
+    return result.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
 /** `stellar-toml-lint verify-sep40 --contract-id <C...> --rpc-url <url>` */
 async function verifySep40Command(args: string[]): Promise<number> {
   let contractId: string | undefined;
@@ -5282,6 +5476,10 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'verify-sep40') return verifySep40Command(argv.slice(1));
   if (argv[0] === 'verify-sep29') return verifySep29Command(argv.slice(1));
   if (argv[0] === 'verify-sep46') return verifySep46Command(argv.slice(1));
+  if (argv[0] === 'verify-sep47') return verifySep47Command(argv.slice(1));
+  if (argv[0] === 'verify-sep50') return verifySep50Command(argv.slice(1));
+  if (argv[0] === 'verify-batch-token') return verifyBatchTokenCommand(argv.slice(1));
+  if (argv[0] === 'sep48') return sep48Command(argv.slice(1));
   if (argv[0] === 'audit-signature-replay' || argv[0] === '--audit-signature-replay') {
     return auditSignatureReplayCommand(argv.slice(1));
   }

@@ -35,6 +35,10 @@ import { reverseFederationRules } from '../protocols/reverseFederationVerifier.j
 import { sep30Rules } from '../protocols/sep30Verifier.js';
 import { sep29Rules } from '../protocols/sep29Verifier.js';
 import { sep46Rules } from '../protocols/sep46MetaValidator.js';
+import { sep47Rules } from '../protocols/sep47Verifier.js';
+import { sep48Rules } from '../protocols/sep48AbiComparator.js';
+import { sep50Rules } from '../protocols/sep50NftAuditor.js';
+import { multiTokenBatchRules } from '../protocols/multiTokenBatchValidator.js';
 import { promotionalPricingRules } from '../protocols/promotionalPricingVerifier.js';
 import { sep38CircuitBreakerRules } from '../protocols/sep38CircuitBreaker.js';
 import { sep38DiscrepancyRules } from '../protocols/sep38Discrepancy.js';
@@ -123,6 +127,10 @@ export const allRules: Rule[] = [
   ...sep30Rules,
   ...sep29Rules,
   ...sep46Rules,
+  ...sep47Rules,
+  ...sep48Rules,
+  ...sep50Rules,
+  ...multiTokenBatchRules,
   ...promotionalPricingRules,
   ...sep38CircuitBreakerRules,
   ...sep38DiscrepancyRules,
@@ -214,6 +222,10 @@ export {
   sep30Rules,
   sep29Rules,
   sep46Rules,
+  sep47Rules,
+  sep48Rules,
+  sep50Rules,
+  multiTokenBatchRules,
   promotionalPricingRules,
   sep38CircuitBreakerRules,
   sep38DiscrepancyRules,
