@@ -2239,6 +2239,43 @@ export type {
   TrustGrant,
 } from './supply-chain/oidcWorkloadValidator.js';
 export {
+  DEFAULT_BRANDS,
+  damerauLevenshtein,
+  LookalikeDomainDetector,
+  parseBrandCatalog,
+  PublicSuffixList,
+  renderLookalikeReport,
+  similarityScore,
+  visualSkeleton,
+} from './supply-chain/lookalikeDetector.js';
+export type {
+  BrandCatalog,
+  BrandEntry,
+  DomainMatch,
+  LookalikeAuditOptions,
+  LookalikeDetectorOptions,
+  LookalikeFinding,
+  LookalikeReport,
+  LookalikeSignal,
+} from './supply-chain/lookalikeDetector.js';
+export {
+  NpmProvenanceVerifier,
+  parseSigstoreTrustedRoot,
+  renderNpmProvenanceReport,
+  sha512FromIntegrity,
+} from './supply-chain/npmProvenanceVerifier.js';
+export type {
+  NpmProvenanceCheck,
+  NpmProvenanceCheckId,
+  NpmProvenanceExpectations,
+  NpmProvenanceReport,
+  NpmProvenanceVerifierOptions,
+  SigstoreAuthority,
+  SigstoreTrustedLog,
+  SigstoreTrustedRoot,
+} from './supply-chain/npmProvenanceVerifier.js';
+export { SIGSTORE_PUBLIC_GOOD_TRUSTED_ROOT } from './supply-chain/sigstoreTrustedRoot.js';
+export {
   TomlTimelineForensics,
   formatTimelineMarkdown,
   formatTimelineTable,

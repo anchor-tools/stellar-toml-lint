@@ -457,6 +457,15 @@ stellar-toml-lint audit-icon-clones --image icons/usdc.png --issuer GABC... --ca
 
 # Verify a minisign-signed release manifest and stream-hash the target binary against it
 stellar-toml-lint verify-release --sums SHA256SUMS.txt --sig SHA256SUMS.txt.minisig --pubkey RW... --file stellar-toml-lint-linux-x64
+
+# Flag typosquatted, lookalike and combosquatted domains in a stellar.toml
+stellar-toml-lint audit-lookalikes stellar.toml --brands brands.json --home-domain example.com
+
+# Check a plugin's npm provenance before loading it
+curl -s https://registry.npmjs.org/-/npm/v1/attestations/@anchor-tools/rules@1.2.0 > attestations.json
+stellar-toml-lint verify-plugin-provenance --bundle attestations.json \
+  --repo 'https://github.com/anchor-tools/*' --package @anchor-tools/rules@1.2.0 \
+  --integrity sha512-... --ref refs/tags/v1.2.0
 ```
 
 Each command takes `--format json` and exits `0` on success, `1` on findings, and `2` on bad usage.
@@ -484,6 +493,31 @@ Each command takes `--format json` and exits `0` on success, `1` on findings, an
   (Ed25519 legacy or BLAKE2b-512 prehashed), checks the trusted comment signature, parses the
   manifest, stream-hashes the target binary with constant memory, and compares SHA-256 digests using
   `crypto.timingSafeEqual`.
+- **`audit-lookalikes`** checks every URL, email and `HOST` in the file (`ORG_URL`, `DOCUMENTATION`,
+  `[[CURRENCIES]].toml`, SEP endpoints) against a catalog of anchor and issuer domains. It cuts each
+  host to its registrable domain first, so `api.stellar.org` is `stellar.org` and `user.github.io`
+  stays its own site. It flags domains within 2 Damerau-Levenshtein edits of a brand (`stellaar.org`),
+  lookalike letters (`rn`/`m`, `1`/`l`/`I`, `0`/`O`, `vv`/`w`, Cyrillic and Greek letters), Punycode
+  and mixed-script names, combosquats (`stellar-verify.org`, `lobstr-co.com`), and an `ORG_URL` that
+  names a brand the file is not served from. `--home-domain` (or `HOME_DOMAIN` in the file) sets the
+  domain the file is served from. Each finding gives the matched brand, the edit distance and a
+  similarity score between 0 and 1. `--brands` takes a JSON file of extra brands, as an array or as
+  `{ "brands": [...], "publicSuffixes": [...], "includeDefaults": false }`. The same name under
+  another suffix (`lobstr.com`) and a brand name with an unknown word (`stellar-wallets.com`) only
+  warn; warnings fail under `--strict`.
+- **`verify-plugin-provenance`** checks the Sigstore bundle that `npm publish --provenance` attaches,
+  with `node:crypto` alone (no `cosign`). `--bundle` takes the registry's attestation response, one
+  attestation from it, or a bare bundle. It checks that the Fulcio certificate chains to the trusted
+  root and was valid when Rekor recorded the entry, the DSSE signature over the SLSA v1 statement,
+  Rekor's signed entry timestamp, the RFC 6962 inclusion proof up to the signed checkpoint, and that
+  the Rekor entry recorded this signature, payload and certificate. The statement must name the
+  package (`--package`) and the tarball's SHA-512 (`--tarball` file or `--integrity` from
+  `package-lock.json`, compared with `crypto.timingSafeEqual`), and its workflow must match the
+  certificate. `--repo` is repeatable and takes a repository URL or an owner with `/*`; `--ref`
+  pins the Git ref. Only GitHub Actions provenance from bundles with a signed entry timestamp is
+  accepted, and certificate transparency (SCT) proofs are not checked. The Sigstore public-good
+  trusted root is built in; pass a newer `trusted_root.json` with `--trusted-root` after Sigstore
+  rotates keys.
 
 ### OpenTelemetry trace context audit
 
