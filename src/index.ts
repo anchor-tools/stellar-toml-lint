@@ -2129,6 +2129,33 @@ export type {
 } from './horizon/friendbotSandbox.js';
 
 export { FeeBumpEnvelopeAuditor, auditFeeBumpEnvelope } from './horizon/feeBumpAuditor.js';
+export { ClaimPredicateSolver } from './classic/claimPredicateSolver.js';
+export type {
+  BalanceReport,
+  ClaimableBalanceTemplate,
+  ClaimableFinding,
+  PredicateNode,
+  PredicateReport,
+  SponsorReport,
+} from './classic/claimPredicateSolver.js';
+export { AmmLiquidityPoolAuditor, computePoolId } from './classic/ammPoolAuditor.js';
+export type {
+  AmmAuditOptions,
+  AmmAuditReport,
+  AmmPoolFinding,
+  AmmPoolReport as AmmPoolAuditReport,
+} from './classic/ammPoolAuditor.js';
+export {
+  SdexOfferValidator,
+  approximatePrice,
+  parseEnvelopeOffers,
+} from './classic/sdexOfferValidator.js';
+export type {
+  SdexFinding,
+  SdexOffer,
+  SdexReport,
+  SdexValidationOptions,
+} from './classic/sdexOfferValidator.js';
 export { PathPaymentOpVerifier } from './classic/pathPaymentOpVerifier.js';
 export type {
   PathPaymentAuditOptions,

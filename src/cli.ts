@@ -859,6 +859,12 @@ AUDIT COMMANDS
                           Cross-check stellar-core.cfg against stellar.toml
   audit-path-payment --xdr <envelope_xdr> [--toml <stellar.toml>]
                           Verify path-payment hops, bounds, issuers and optional snapshots
+  audit-claimables [--xdr <predicate_xdr>] [--sponsor <account>] [--toml <file>]
+                          Find contradictory or expired claim predicates and stuck balances
+  audit-amm-pools --domain <domain> [--usd-price <asset>=<price>]
+                          Audit AMM pool reserves, fee tier, price impact and LP concentration
+  audit-sdex-offers --account <pubkey> [--xdr <envelope_xdr>] [--max-spread-bps <n>]
+                          Check SDEX offer prices, crossed books, dust and spread limits
 
 OPTIONS
   -d, --domain <domain>   Domain serving the file. Enables CORS, content-type and
