@@ -10,6 +10,13 @@
  * ```
  */
 export { lint, lintDomain } from './lint.js';
+export { Sep11TxrepEngine, Sep11TxrepError } from './protocols/sep11Txrep.js';
+export type {
+  Sep11TxrepDiagnostic,
+  Sep11TxrepParityReport,
+  Sep11TxrepDecodeResult,
+  Sep11TomlValidationReport,
+} from './protocols/sep11Txrep.js';
 export { DataResidencyAuditor } from './compliance/dataResidencyAuditor.js';
 export type {
   DataResidencyOptions,
@@ -2234,6 +2241,46 @@ export type {
 } from './horizon/friendbotSandbox.js';
 
 export { FeeBumpEnvelopeAuditor, auditFeeBumpEnvelope } from './horizon/feeBumpAuditor.js';
+export { ClaimPredicateSolver } from './classic/claimPredicateSolver.js';
+export type {
+  BalanceReport,
+  ClaimableBalanceTemplate,
+  ClaimableFinding,
+  PredicateNode,
+  PredicateReport,
+  SponsorReport,
+} from './classic/claimPredicateSolver.js';
+export { AmmLiquidityPoolAuditor, computePoolId } from './classic/ammPoolAuditor.js';
+export type {
+  AmmAuditOptions,
+  AmmAuditReport,
+  AmmPoolFinding,
+  AmmPoolReport as AmmPoolAuditReport,
+} from './classic/ammPoolAuditor.js';
+export {
+  SdexOfferValidator,
+  approximatePrice,
+  parseEnvelopeOffers,
+} from './classic/sdexOfferValidator.js';
+export type {
+  SdexFinding,
+  SdexOffer,
+  SdexReport,
+  SdexValidationOptions,
+} from './classic/sdexOfferValidator.js';
+export { PathPaymentOpVerifier } from './classic/pathPaymentOpVerifier.js';
+export type {
+  PathPaymentAuditOptions,
+  PathPaymentAuditReport,
+  PathPaymentFinding,
+  PathPaymentFindingSeverity,
+  PathPaymentHopSimulation,
+  PathPaymentOperationKind,
+  PathPaymentQuoteSnapshot,
+  PathPaymentSimulation,
+  PathPaymentSimulationInput,
+  DecodedPathPaymentOperation,
+} from './classic/pathPaymentOpVerifier.js';
 export type {
   FeeBumpAuditOptions,
   FeeBumpAuditResult,
@@ -2350,6 +2397,43 @@ export type {
   TokenReport,
   TrustGrant,
 } from './supply-chain/oidcWorkloadValidator.js';
+export {
+  DEFAULT_BRANDS,
+  damerauLevenshtein,
+  LookalikeDomainDetector,
+  parseBrandCatalog,
+  PublicSuffixList,
+  renderLookalikeReport,
+  similarityScore,
+  visualSkeleton,
+} from './supply-chain/lookalikeDetector.js';
+export type {
+  BrandCatalog,
+  BrandEntry,
+  DomainMatch,
+  LookalikeAuditOptions,
+  LookalikeDetectorOptions,
+  LookalikeFinding,
+  LookalikeReport,
+  LookalikeSignal,
+} from './supply-chain/lookalikeDetector.js';
+export {
+  NpmProvenanceVerifier,
+  parseSigstoreTrustedRoot,
+  renderNpmProvenanceReport,
+  sha512FromIntegrity,
+} from './supply-chain/npmProvenanceVerifier.js';
+export type {
+  NpmProvenanceCheck,
+  NpmProvenanceCheckId,
+  NpmProvenanceExpectations,
+  NpmProvenanceReport,
+  NpmProvenanceVerifierOptions,
+  SigstoreAuthority,
+  SigstoreTrustedLog,
+  SigstoreTrustedRoot,
+} from './supply-chain/npmProvenanceVerifier.js';
+export { SIGSTORE_PUBLIC_GOOD_TRUSTED_ROOT } from './supply-chain/sigstoreTrustedRoot.js';
 export {
   TomlTimelineForensics,
   formatTimelineMarkdown,
