@@ -974,6 +974,118 @@ export type {
   Sep46Result,
 } from './protocols/sep46MetaValidator.js';
 export {
+  SEP47_HELP,
+  SEP47_INTERFACE_SIGNATURES,
+  SEP47_RULES,
+  SEP47_SUPPORTED_SEPS,
+  Sep47InterfaceVerifier,
+  parseSep47Tags,
+  renderSep47Report,
+  sep47RuleIds,
+  sep47Rules,
+  verifySep47,
+} from './protocols/sep47Verifier.js';
+export type {
+  Sep47InterfaceCheck,
+  Sep47Options,
+  Sep47Result,
+  Sep47TagParse,
+  SepInterfaceFunction,
+} from './protocols/sep47Verifier.js';
+export {
+  SEP48_HELP,
+  SEP48_RULES,
+  Sep48AbiComparator,
+  canonicalAbi,
+  canonicalJson,
+  renderSep48Diff,
+  sep48RuleIds,
+  sep48Rules,
+} from './protocols/sep48AbiComparator.js';
+export type {
+  Sep48Abi,
+  Sep48AbiDiff,
+  Sep48Bump,
+  Sep48Change,
+  Sep48ChangeKind,
+  Sep48CompareResult,
+  Sep48Entity,
+  Sep48ExportResult,
+} from './protocols/sep48AbiComparator.js';
+export {
+  SEP50_CORE_EVENTS,
+  SEP50_CORE_FUNCTIONS,
+  SEP50_EXTENSIONS,
+  SEP50_HELP,
+  SEP50_RULES,
+  REQUIRED_METADATA_FIELDS,
+  Sep50NftAuditor,
+  auditSep50Nft,
+  renderSep50Report,
+  sep50RuleIds,
+  sep50Rules,
+} from './protocols/sep50NftAuditor.js';
+export type {
+  Sep50AuditResult,
+  Sep50ExtensionCheck,
+  Sep50ExtensionSpec,
+  Sep50FunctionCheck,
+  Sep50FunctionSpec,
+  Sep50MetadataError,
+  Sep50MetadataReport,
+  Sep50Options,
+} from './protocols/sep50NftAuditor.js';
+export {
+  DEFAULT_MAX_BATCH_SIZE,
+  MULTITOKEN_REQUIRED_FUNCTIONS,
+  MULTITOKEN_RULES,
+  MultiTokenBatchValidator,
+  SEP42_HELP,
+  ZERO_ACCOUNT_ADDRESS,
+  ZERO_CONTRACT_ADDRESS,
+  auditMultiTokenBatch,
+  multiTokenBatchRuleIds,
+  multiTokenBatchRules,
+  renderMultiTokenBatchReport,
+} from './protocols/multiTokenBatchValidator.js';
+export type {
+  BatchEventAudit,
+  BatchFunctionCheck,
+  BatchPayloadValidation,
+  BatchSimulation,
+  BatchTransferPayload,
+  MultiTokenBatchOptions,
+  MultiTokenBatchResult,
+  SimulatedBatchEvent,
+} from './protocols/multiTokenBatchValidator.js';
+export {
+  CONTRACT_SPEC_SECTION,
+  decodeContractSpec,
+  decodeSpecEntry,
+  decodeSpecType,
+  describeSpecFunction,
+  describeSpecType,
+  emptyContractSpec,
+  findFunction,
+  sameSpecType,
+} from './protocols/contractSpec.js';
+export type {
+  ContractSpec,
+  SpecDecodeResult,
+  SpecEnum,
+  SpecEnumCase,
+  SpecErrorEnum,
+  SpecEvent,
+  SpecEventLocation,
+  SpecEventParam,
+  SpecFunction,
+  SpecInput,
+  SpecStruct,
+  SpecType,
+  SpecUnion,
+  SpecUnionCase,
+} from './protocols/contractSpec.js';
+export {
   ISO639_1_CODES,
   ISO639_2_CODES,
   SEP9_ALIASES,
