@@ -15,13 +15,14 @@
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { allRules } from './rules/index.js';
+import { parseRpcPool } from './resilience/rpcFailoverPool.js';
 import type { RuleOverrides } from './types.js';
 
 /** The filename looked for, walking upward from the start directory. */
 export const CONFIG_FILENAME = '.stellartomlrc.json';
 
 /** The only top-level keys the file may carry; anything else is a typo. */
-const KNOWN_KEYS: readonly string[] = ['rules', 'strict', 'maxWarnings', 'knownKeys'];
+const KNOWN_KEYS: readonly string[] = ['rules', 'strict', 'maxWarnings', 'knownKeys', 'rpcPool'];
 
 /** Severities a `rules` entry may take. */
 const SEVERITIES: readonly string[] = ['off', 'error', 'warning', 'info'];
@@ -41,6 +42,11 @@ export interface ProjectConfig {
    * every CI invocation.
    */
   knownKeys?: string[];
+  /**
+   * Horizon / Soroban RPC base URLs, in priority order, for the failover pool
+   * used by `rpc-pool`; the same list `--rpc-pool url1,url2` takes.
+   */
+  rpcPool?: string[];
 }
 
 /** One config file's parse result. Failures are cached too, so they are stable. */
@@ -231,15 +237,32 @@ export function parseConfig(
     knownKeys = [...(value as string[])];
   }
 
+  let rpcPool: string[] | undefined;
+  if (source.rpcPool !== undefined) {
+    const value = source.rpcPool;
+    if (!Array.isArray(value) || value.some((url) => typeof url !== 'string')) {
+      throw new Error(`${path}: "rpcPool" must be an array of RPC URLs.`);
+    }
+    try {
+      rpcPool = parseRpcPool((value as string[]).join(','));
+    } catch (error) {
+      throw new Error(`${path}: "rpcPool" is invalid. ${(error as Error).message}`, {
+        cause: error,
+      });
+    }
+  }
+
   const config: ProjectConfig = {
     rules,
     strict,
     ...(maxWarnings === undefined ? {} : { maxWarnings }),
     ...(knownKeys === undefined ? {} : { knownKeys }),
+    ...(rpcPool === undefined ? {} : { rpcPool }),
   };
   // Callers merge into fresh objects; freezing catches accidental mutation of
   // the cached instance that every file in a multi-file run shares.
   Object.freeze(config.rules);
   if (config.knownKeys !== undefined) Object.freeze(config.knownKeys);
+  if (config.rpcPool !== undefined) Object.freeze(config.rpcPool);
   return Object.freeze(config);
 }

@@ -3,10 +3,11 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 const execute = promisify(execFile);
 let directory: string;
-const cliPath = new URL('../dist/cli.js', import.meta.url).pathname;
+const cliPath = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
 const file = (name: string) => join(directory, name);
 async function cli(args: string[]) {
   try {
@@ -175,7 +176,7 @@ describe('standards CLI built artifacts', () => {
     ).not.toBe(0);
   });
   it('exports the classes and dated registry from the package entry', async () => {
-    const api = await import('../dist/index.js');
+    const api = await import(new URL('../dist/index.js', import.meta.url).href);
     for (const name of [
       'MicaComplianceValidator',
       'LeiComplianceVerifier',
