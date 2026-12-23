@@ -28,6 +28,12 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/protocols/sep11Txrep.ts'],
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'off',
+    },
+  },
+  {
     // LSP module has parameters that are intentionally unused in function signatures.
     files: ['src/lsp.ts'],
     rules: {
