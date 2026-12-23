@@ -125,6 +125,22 @@ The exit code is `1` when any file fails and `0` when they all pass. The summary
 `text` reporter only, so `-f json`, `-f sarif`, and `-f junit` output stays exactly as parseable as
 it was before.
 
+### Claimable balances, AMM pools and SDEX offers
+
+These commands print a JSON report and exit `1` on a high-severity finding, or `2` on bad input.
+Each accepts `--horizon-url <url>`.
+
+- `stellar-toml-lint audit-claimables --xdr <predicate_xdr>` solves a `ClaimPredicate` for its
+  remaining claim windows. `--sponsor <account>` audits live balances, and `--toml <file>` or
+  `--domain <domain>` audits those sponsored by the declared `ACCOUNTS`.
+- `stellar-toml-lint audit-amm-pools --domain <domain>` (or `--toml <file>`) audits the liquidity
+  pool of each `[[CURRENCIES]]` pair, including pairs with XLM. Price impact needs a USD reference:
+  USD-pegged currencies are recognised, and others can be given as
+  `--usd-price <native|CODE:ISSUER>=<price>`.
+- `stellar-toml-lint audit-sdex-offers --account <pubkey> [--max-spread-bps <n>]` audits open
+  offers. Add `--xdr <envelope_xdr>` to check a planned transaction against them (or alone, without
+  `--account`), `--min-amount <n>` for a dust limit and `--max-age-hours <n>` to flag stale offers.
+
 ### Clawback audit trail
 
 `stellar-toml-lint audit-clawbacks --asset <code:issuer> [--horizon <url>] [--format json|markdown]`
