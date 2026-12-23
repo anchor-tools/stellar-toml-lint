@@ -11,6 +11,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `ClaimPredicateSolver` and `audit-claimables` command: reduces `ClaimPredicate` XDR and live
+  Horizon claimable balances to exact BigInt time windows, and flags contradictory or expired
+  predicates, permanently stuck balances and missing anchor reclaim claimants (#688).
+- `AmmLiquidityPoolAuditor` and `audit-amm-pools` command: derives the pool ID of every declared
+  asset pair and audits reserves, the constant-product invariant, the 30 bps fee, price impact at
+  $100/$1,000/$10,000, share concentration and issuer authorization flags (#689).
+- `SdexOfferValidator` and `audit-sdex-offers` command: checks ManageSell, ManageBuy and passive
+  offers from envelopes or Horizon for invalid or lossy prices, dust, self-crossing, crossed books
+  and spreads above a configured limit, using exact rational arithmetic (#690).
 - `LookalikeDomainDetector` and `audit-lookalikes` command: checks every domain in `stellar.toml`
   against a catalog of anchor and issuer brands (extend it with `--brands <catalog.json>`) after
   cutting hosts to their registrable domain, and flags Damerau-Levenshtein typosquats within 2
