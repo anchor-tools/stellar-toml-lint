@@ -17,7 +17,8 @@ export async function horizonGet(
   path: string,
   options: HorizonOptions,
 ): Promise<JsonRecord | undefined> {
-  const base = (options.horizonUrl ?? DEFAULT_HORIZON_URL).replace(/\/+$/, '');
+  let base = options.horizonUrl ?? DEFAULT_HORIZON_URL;
+  while (base.endsWith('/')) base = base.slice(0, -1);
   const response = await (options.fetchImpl ?? fetch)(`${base}${path}`, {
     headers: { accept: 'application/json' },
     signal: AbortSignal.timeout(TIMEOUT_MS),
