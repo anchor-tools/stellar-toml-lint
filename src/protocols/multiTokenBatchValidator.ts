@@ -19,7 +19,6 @@
  *
  * CLI: stellar-toml-lint verify-batch-token --wasm <file.wasm>
  */
-import { StrKey } from '@stellar/stellar-base';
 import type { Diagnostic, Rule, RuleOverrides, Severity } from '../types.js';
 import {
   decodeContractSpec,
@@ -62,8 +61,8 @@ const I128_MIN = -(1n << 127n);
 const I128_MAX = (1n << 127n) - 1n;
 
 /** The all-zero Stellar account (G...) and contract (C...) addresses. */
-export const ZERO_ACCOUNT_ADDRESS = StrKey.encodeEd25519PublicKey(Buffer.alloc(32));
-export const ZERO_CONTRACT_ADDRESS = StrKey.encodeContract(Buffer.alloc(32));
+export const ZERO_ACCOUNT_ADDRESS = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
+export const ZERO_CONTRACT_ADDRESS = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4';
 
 /** Required multi-token entry points. */
 export const MULTITOKEN_REQUIRED_FUNCTIONS = [
