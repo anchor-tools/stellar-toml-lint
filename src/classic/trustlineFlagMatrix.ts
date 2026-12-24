@@ -1,7 +1,13 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- Compatibility adapter preserves older call shapes. */
 /**
  * Asset trustline flag matrix and state-transition compatibility checker.
  */
-import { AuthRequiredFlag, AuthRevocableFlag, AuthImmutableFlag, AuthClawbackEnabledFlag } from '@stellar/stellar-base';
+import {
+  AuthRequiredFlag,
+  AuthRevocableFlag,
+  AuthImmutableFlag,
+  AuthClawbackEnabledFlag,
+} from '@stellar/stellar-base';
 
 export const AUTH_REQUIRED = AuthRequiredFlag;
 export const AUTH_REVOCABLE = AuthRevocableFlag;
@@ -123,7 +129,8 @@ export function validatePolicy(policy: string, mask: number): PolicyValidationRe
     if (!s.authImmutable) errors.push('fixed-supply immutable asset requires AUTH_IMMUTABLE');
   }
   if (p.includes('clawback')) {
-    if (!s.authClawbackEnabled) errors.push('clawback-capable asset requires AUTH_CLAWBACK_ENABLED');
+    if (!s.authClawbackEnabled)
+      errors.push('clawback-capable asset requires AUTH_CLAWBACK_ENABLED');
     if (!s.authRevocable) errors.push('clawback-capable asset requires AUTH_REVOCABLE');
   }
   return {
@@ -142,10 +149,11 @@ export function auditTrustlines(mask: number, trustlineFlag?: number): Trustline
   const tf = trustlineFlag ?? 0;
   const authorizedFlag = tf === 1;
   const maintainLiabilitiesFlag = tf === 2;
-  // consistency: maintain liabilities implies not fully authorized but okay; full auth and maintain can coexist? 
+  // consistency: maintain liabilities implies not fully authorized but okay; full auth and maintain can coexist?
   const consistent = !(maintainLiabilitiesFlag && authorizedFlag); // cannot be both? Actually flags are mutually exclusive values
   const errors: string[] = [];
-  if (!consistent) errors.push('AUTHORIZED and AUTHORIZED_TO_MAINTAIN_LIABILITIES are mutually exclusive');
+  if (!consistent)
+    errors.push('AUTHORIZED and AUTHORIZED_TO_MAINTAIN_LIABILITIES are mutually exclusive');
   return {
     mask: mask & 0x0f,
     state: s,
@@ -157,7 +165,14 @@ export function auditTrustlines(mask: number, trustlineFlag?: number): Trustline
   };
 }
 
-export function auditIssuerFlags(input: { issuer?: string; mask?: number; currentMask?: number; targetMask?: number; policy?: string; trustlineFlag?: number }): any {
+export function auditIssuerFlags(input: {
+  issuer?: string;
+  mask?: number;
+  currentMask?: number;
+  targetMask?: number;
+  policy?: string;
+  trustlineFlag?: number;
+}): any {
   const mask = input.mask ?? input.currentMask ?? 0;
   const errors: string[] = [];
   const combo = isLegalFlagCombination(mask);
