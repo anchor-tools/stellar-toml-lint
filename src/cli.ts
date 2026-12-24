@@ -5325,10 +5325,6 @@ function render(
         showSuggestions: !cli.noSuggestions,
         errorsOnly: cli.quiet,
       });
-    case 'syslog':
-      return formatDiagnosticsForSyslog(result, name).join('\n');
-    case 'journald':
-      return formatDiagnosticsForJournald(result, name).join('\n');
   }
 }
 
