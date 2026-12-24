@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- Stellar XDR union accessors are dynamically typed. */
 /**
  * Multiplexed (muxed) account (`M...`) derivation, checksum, and memo-conflict
  * validator (CAP-27 / SEP-23).
@@ -132,7 +133,9 @@ function envelopeFromXdr(envelopeXdr: string): xdr.TransactionEnvelope {
   try {
     return xdr.TransactionEnvelope.fromXDR(envelopeXdr, 'base64');
   } catch (e) {
-    throw new Error(`Cannot decode transaction envelope XDR: ${(e as Error).message}`);
+    throw new Error(`Cannot decode transaction envelope XDR: ${(e as Error).message}`, {
+      cause: e,
+    });
   }
 }
 
@@ -172,20 +175,11 @@ function hasMuxedDestinationInEnvelope(env: xdr.TransactionEnvelope): boolean {
   } catch {
     // ignore
   }
-  for (const op of ops) {
-    try {
-      const dest = op.body?.()?.value?.()?.destination?.() ?? op.body?.()?.destination?.();
-      // generic: scan stringified xdr for M addresses? fallback below
-    } catch {
-      // ignore
-    }
-  }
   // Fallback robust scan: stringify envelope XDR? Instead inspect operation bodies by type.
   let muxed = sources.length > 0;
   for (const op of ops) {
     try {
       const body = op.body();
-      const sw = body.switch().name;
       // Many operations have a destination field accessible via body.<op>().destination()
       const opObj = body.value ? body.value() : null;
       const dest = opObj?.destination?.() ?? body?.destination?.();
@@ -211,7 +205,13 @@ export function detectMuxedMemoConflict(envelopeXdr: string): MuxedMemoConflictR
   try {
     env = envelopeFromXdr(envelopeXdr);
   } catch (e) {
-    return { hasConflict: false, conflict: false, muxedDestination: false, memoPresent: false, message: (e as Error).message };
+    return {
+      hasConflict: false,
+      conflict: false,
+      muxedDestination: false,
+      memoPresent: false,
+      message: (e as Error).message,
+    };
   }
   const tx = transactionFromEnvelope(env);
   const memo = tx.memo?.();
@@ -226,7 +226,9 @@ export function detectMuxedMemoConflict(envelopeXdr: string): MuxedMemoConflictR
     memoPresent: !!memoPresent,
     memo: memoStr,
     memoType: memo?.switch?.().name,
-    message: hasConflict ? 'Transaction specifies both a muxed destination (M...) and a non-empty memo' : undefined,
+    message: hasConflict
+      ? 'Transaction specifies both a muxed destination (M...) and a non-empty memo'
+      : undefined,
   };
 }
 
@@ -238,7 +240,10 @@ export function hasMuxedMemoConflict(envelopeXdr: string): boolean {
   return detectMuxedMemoConflict(envelopeXdr).hasConflict;
 }
 
-export function validateMuxedEnvelope(envelopeXdr: string, accounts?: string[]): MuxedValidationResult {
+export function validateMuxedEnvelope(
+  envelopeXdr: string,
+  _accounts?: string[],
+): MuxedValidationResult {
   const errors: string[] = [];
   const conflict = detectMuxedMemoConflict(envelopeXdr);
   if (conflict.hasConflict) errors.push(conflict.message ?? 'muxed memo conflict');
@@ -258,7 +263,9 @@ export class MuxedAccountValidator {
   verify(address: string): MuxedValidationResult {
     return validateMuxedAddress(address);
   }
-  audit(input: { address?: string; envelopeXdr?: string; accounts?: string[] } = {}): MuxedValidationResult {
+  audit(
+    input: { address?: string; envelopeXdr?: string; accounts?: string[] } = {},
+  ): MuxedValidationResult {
     const errors: string[] = [];
     let addressInfo: MuxedAccountInfo | null = null;
     if (input.address) {

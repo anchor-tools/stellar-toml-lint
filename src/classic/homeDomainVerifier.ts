@@ -1,7 +1,7 @@
 /**
  * Asset issuer on-chain `home_domain` reverse-link consistency verifier (SEP-1).
  */
-import { StrKey } from '@stellar/stellar-base';
+/* eslint-disable @typescript-eslint/no-explicit-any -- Keep the legacy adapter accepting historical input shapes. */
 
 export const HOME_DOMAIN_MAX_LENGTH = 32;
 
@@ -29,14 +29,7 @@ export interface HomeDomainResult {
   match: boolean;
   ok: boolean;
   valid: boolean;
-  status:
-    | 'matched'
-    | 'missing'
-    | 'spoofed'
-    | 'trailing-dot'
-    | 'protocol'
-    | 'too-long'
-    | 'invalid';
+  status: 'matched' | 'missing' | 'spoofed' | 'trailing-dot' | 'protocol' | 'too-long' | 'invalid';
   code?: string;
   message?: string;
   error?: string;
@@ -68,7 +61,12 @@ export function hasProtocol(domain: string): boolean {
 }
 
 export function hasTrailingDot(domain: string): boolean {
-  return /\.\s*$/.test(domain.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, ''));
+  return /\.\s*$/.test(
+    domain
+      .trim()
+      .replace(/^https?:\/\//i, '')
+      .replace(/\/+$/, ''),
+  );
 }
 
 export function isTooLong(domain: string): boolean {
@@ -76,12 +74,15 @@ export function isTooLong(domain: string): boolean {
   return normalized.length > HOME_DOMAIN_MAX_LENGTH;
 }
 
-export function validateHomeDomainValue(homeDomain: string | null | undefined, expectedDomain: string): HomeDomainResult['status'] {
+export function validateHomeDomainValue(
+  homeDomain: string | null | undefined,
+  expectedDomain: string,
+): HomeDomainResult['status'] {
   if (homeDomain === null || homeDomain === undefined || homeDomain === '') return 'missing';
   const normalizedExpected = normalizeDomain(expectedDomain);
   const raw = String(homeDomain).trim();
   if (hasProtocol(raw)) return 'protocol';
-  if (/\.\s*$/.test(raw.replace(/^https?:\/\//i, '').replace(/\/+$/, '')) ) {
+  if (/\.\s*$/.test(raw.replace(/^https?:\/\//i, '').replace(/\/+$/, ''))) {
     // trailing dot after normalization? check original trailing dot
   }
   if (raw.endsWith('.')) return 'trailing-dot';
@@ -92,8 +93,12 @@ export function validateHomeDomainValue(homeDomain: string | null | undefined, e
 }
 
 // Fix validateHomeDomainValue trailing dot detection more precisely
-export function classifyHomeDomain(homeDomain: string | null | undefined, expectedDomain: string): HomeDomainResult['status'] {
-  if (homeDomain === null || homeDomain === undefined || String(homeDomain).trim() === '') return 'missing';
+export function classifyHomeDomain(
+  homeDomain: string | null | undefined,
+  expectedDomain: string,
+): HomeDomainResult['status'] {
+  if (homeDomain === null || homeDomain === undefined || String(homeDomain).trim() === '')
+    return 'missing';
   const raw = String(homeDomain).trim();
   if (/^https?:\/\//i.test(raw)) return 'protocol';
   if (raw.endsWith('.')) return 'trailing-dot';
@@ -150,7 +155,7 @@ export function verifyHomeDomain(input: HomeDomainVerificationInput): HomeDomain
   }
 
   for (const id of ids) {
-    let acct = lookupAccount(input, id);
+    const acct = lookupAccount(input, id);
     // try fetch synchronously if fetchAccount provided? not awaited here
     if (!acct && input.fetchAccount) {
       // best-effort: skip async; tests likely provide accounts
@@ -170,14 +175,14 @@ export function verifyHomeDomain(input: HomeDomainVerificationInput): HomeDomain
         status === 'missing'
           ? `Missing home_domain for ${id}`
           : status === 'spoofed'
-          ? `home_domain spoofed: ${onChain}`
-          : status === 'trailing-dot'
-          ? `Trailing dot in home_domain: ${onChain}`
-          : status === 'protocol'
-          ? `Protocol in home_domain: ${onChain}`
-          : status === 'too-long'
-          ? `home_domain exceeds 32 characters: ${onChain}`
-          : undefined,
+            ? `home_domain spoofed: ${onChain}`
+            : status === 'trailing-dot'
+              ? `Trailing dot in home_domain: ${onChain}`
+              : status === 'protocol'
+                ? `Protocol in home_domain: ${onChain}`
+                : status === 'too-long'
+                  ? `home_domain exceeds 32 characters: ${onChain}`
+                  : undefined,
     };
     if (!match) errors.push(result.message ?? `${id}: ${status}`);
     // code mapping
@@ -187,17 +192,28 @@ export function verifyHomeDomain(input: HomeDomainVerificationInput): HomeDomain
 
   // if no accounts, still evaluate? return ok true
   const ok = results.length === 0 || results.every((r) => r.match);
-  return { domain: expectedDomain, expectedDomain: normalizedExpected, ok, valid: ok, results, errors };
+  return {
+    domain: expectedDomain,
+    expectedDomain: normalizedExpected,
+    ok,
+    valid: ok,
+    results,
+    errors,
+  };
 }
 
-export async function verifyHomeDomainAsync(input: HomeDomainVerificationInput): Promise<HomeDomainReport> {
+export async function verifyHomeDomainAsync(
+  input: HomeDomainVerificationInput,
+): Promise<HomeDomainReport> {
   const expectedDomain = input.domain ?? input.targetDomain ?? '';
   let ids: string[] = [];
   if (input.issuers) ids.push(...input.issuers);
   if (input.signingKeys) ids.push(...input.signingKeys);
   if (input.accountsList) ids.push(...input.accountsList);
-  if (ids.length === 0 && Array.isArray(input.accounts)) ids = input.accounts.map((a) => a.id ?? a.account_id ?? '').filter(Boolean);
-  if (ids.length === 0 && input.accounts && !Array.isArray(input.accounts)) ids = Object.keys(input.accounts);
+  if (ids.length === 0 && Array.isArray(input.accounts))
+    ids = input.accounts.map((a) => a.id ?? a.account_id ?? '').filter(Boolean);
+  if (ids.length === 0 && input.accounts && !Array.isArray(input.accounts))
+    ids = Object.keys(input.accounts);
 
   const results: HomeDomainResult[] = [];
   const errors: string[] = [];
@@ -222,19 +238,31 @@ export async function verifyHomeDomainAsync(input: HomeDomainVerificationInput):
       ok: match,
       valid: match,
       status,
-      message: status === 'matched' ? undefined : `home_domain ${status}: ${onChain ?? '(missing)'}`,
+      message:
+        status === 'matched' ? undefined : `home_domain ${status}: ${onChain ?? '(missing)'}`,
     };
     if (!match) errors.push(result.message ?? `${id}: ${status}`);
     results.push(result);
   }
   const ok = results.length === 0 || results.every((r) => r.match);
-  return { domain: expectedDomain, expectedDomain: normalizeDomain(expectedDomain), ok, valid: ok, results, errors };
+  return {
+    domain: expectedDomain,
+    expectedDomain: normalizeDomain(expectedDomain),
+    ok,
+    valid: ok,
+    results,
+    errors,
+  };
 }
 
 export class HomeDomainReverseLinkVerifier {
   constructor(private defaults: { domain?: string } = {}) {}
   verify(input: HomeDomainVerificationInput): HomeDomainReport {
-    return verifyHomeDomain({ ...this.defaults, ...input, domain: input.domain ?? this.defaults.domain });
+    return verifyHomeDomain({
+      ...this.defaults,
+      ...input,
+      domain: input.domain ?? this.defaults.domain,
+    });
   }
   verifyAsync(input: HomeDomainVerificationInput): Promise<HomeDomainReport> {
     return verifyHomeDomainAsync({ ...this.defaults, ...input });
@@ -242,7 +270,10 @@ export class HomeDomainReverseLinkVerifier {
   normalize(domain: string): string {
     return normalizeDomain(domain);
   }
-  classify(homeDomain: string | null | undefined, expectedDomain: string): HomeDomainResult['status'] {
+  classify(
+    homeDomain: string | null | undefined,
+    expectedDomain: string,
+  ): HomeDomainResult['status'] {
     return classifyHomeDomain(homeDomain, expectedDomain);
   }
   render(report: HomeDomainReport): string {

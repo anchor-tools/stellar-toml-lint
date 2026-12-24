@@ -2,7 +2,7 @@
  * CAP-21 transaction preconditions validator for TimeBounds, LedgerBounds,
  * MinSeqNum, MinSeqAge, MinSeqLedgerGap and extraSigners.
  */
-import { StrKey } from '@stellar/stellar-base';
+/* eslint-disable @typescript-eslint/no-explicit-any -- Stellar XDR union accessors are dynamically typed. */
 import { xdr } from '@stellar/stellar-base';
 
 export type PreconditionType = 'precondNone' | 'precondTime' | 'precondV2';
@@ -31,7 +31,7 @@ function decodeTransactionEnvelope(xdrString: string): xdr.TransactionEnvelope {
   try {
     return xdr.TransactionEnvelope.fromXDR(xdrString, 'base64');
   } catch (e) {
-    throw new Error(`Cannot decode envelope: ${(e as Error).message}`);
+    throw new Error(`Cannot decode envelope: ${(e as Error).message}`, { cause: e });
   }
 }
 
@@ -46,15 +46,27 @@ function getTransactionXDR(env: xdr.TransactionEnvelope): any {
 function getCond(env: xdr.TransactionEnvelope): PreconditionType {
   const tx = getTransactionXDR(env);
   let c: any;
-  try { c = tx.cond(); } catch { c = null; }
+  try {
+    c = tx.cond();
+  } catch {
+    c = null;
+  }
   if (!c) return 'precondNone';
-  try { return c.switch().name as PreconditionType; } catch { return 'precondNone'; }
+  try {
+    return c.switch().name as PreconditionType;
+  } catch {
+    return 'precondNone';
+  }
 }
 
 function getTimeBounds(env: xdr.TransactionEnvelope): { minTime: number; maxTime: number } | null {
   const tx = getTransactionXDR(env);
   let cond: any;
-  try { cond = tx.cond(); } catch { cond = null; }
+  try {
+    cond = tx.cond();
+  } catch {
+    cond = null;
+  }
   if (!cond) return null;
   const name = cond.switch().name;
   if (name === 'precondTime') {
@@ -70,10 +82,16 @@ function getTimeBounds(env: xdr.TransactionEnvelope): { minTime: number; maxTime
   return null;
 }
 
-function getLedgerBounds(env: xdr.TransactionEnvelope): { minLedger: number; maxLedger: number } | null {
+function getLedgerBounds(
+  env: xdr.TransactionEnvelope,
+): { minLedger: number; maxLedger: number } | null {
   const tx = getTransactionXDR(env);
   let cond: any;
-  try { cond = tx.cond(); } catch { cond = null; }
+  try {
+    cond = tx.cond();
+  } catch {
+    cond = null;
+  }
   if (!cond || cond.switch().name !== 'precondV2') return null;
   const v2 = cond.v2();
   const lb = v2.ledgerBounds();
@@ -84,7 +102,11 @@ function getLedgerBounds(env: xdr.TransactionEnvelope): { minLedger: number; max
 function getMinSeqAge(env: xdr.TransactionEnvelope): number {
   const tx = getTransactionXDR(env);
   let cond: any;
-  try { cond = tx.cond(); } catch { cond = null; }
+  try {
+    cond = tx.cond();
+  } catch {
+    cond = null;
+  }
   if (!cond || cond.switch().name !== 'precondV2') return 0;
   const v2 = cond.v2();
   const age = v2.minSeqAge();
@@ -94,7 +116,11 @@ function getMinSeqAge(env: xdr.TransactionEnvelope): number {
 function getMinSeqLedgerGap(env: xdr.TransactionEnvelope): number {
   const tx = getTransactionXDR(env);
   let cond: any;
-  try { cond = tx.cond(); } catch { cond = null; }
+  try {
+    cond = tx.cond();
+  } catch {
+    cond = null;
+  }
   if (!cond || cond.switch().name !== 'precondV2') return 0;
   const v2 = cond.v2();
   const gap = v2.minSeqLedgerGap();
@@ -104,7 +130,11 @@ function getMinSeqLedgerGap(env: xdr.TransactionEnvelope): number {
 function getExtraSigners(env: xdr.TransactionEnvelope): string[] {
   const tx = getTransactionXDR(env);
   let cond: any;
-  try { cond = tx.cond(); } catch { cond = null; }
+  try {
+    cond = tx.cond();
+  } catch {
+    cond = null;
+  }
   if (!cond || cond.switch().name !== 'precondV2') return [];
   const v2 = cond.v2();
   const signers = v2.extraSigners();
@@ -123,13 +153,31 @@ function isInfiniteValidity(envelope: xdr.TransactionEnvelope): boolean {
 
 export function analyzePreconditions(
   envelopeXdr: string,
-  ledgerState?: { currentSeq: number; ledgerSeq: number }
+  ledgerState?: { currentSeq: number; ledgerSeq: number },
 ): PreconditionsAnalysis {
   let env: xdr.TransactionEnvelope;
   try {
     env = decodeTransactionEnvelope(envelopeXdr);
   } catch {
-    return { type: 'precondNone', hasTimeBounds: false, hasLedgerBounds: false, timeBounds: null, ledgerBounds: null, minSeqAge: 0, minSeqLedgerGap: 0, extraSigners: [], infiniteValidity: false, violations: [{ code: 'tx_malformed', message: 'Cannot decode envelope', type: 'time', severity: 'error' }] };
+    return {
+      type: 'precondNone',
+      hasTimeBounds: false,
+      hasLedgerBounds: false,
+      timeBounds: null,
+      ledgerBounds: null,
+      minSeqAge: 0,
+      minSeqLedgerGap: 0,
+      extraSigners: [],
+      infiniteValidity: false,
+      violations: [
+        {
+          code: 'tx_malformed',
+          message: 'Cannot decode envelope',
+          type: 'time',
+          severity: 'error',
+        },
+      ],
+    };
   }
   const type = getCond(env);
   const timeBounds = getTimeBounds(env);
@@ -144,10 +192,20 @@ export function analyzePreconditions(
   if (timeBounds) {
     const { minTime, maxTime } = timeBounds;
     if (maxTime > 0 && minTime > maxTime) {
-      violations.push({ code: 'tx_bad_time_bounds', message: 'minTime > maxTime', type: 'time', severity: 'error' });
+      violations.push({
+        code: 'tx_bad_time_bounds',
+        message: 'minTime > maxTime',
+        type: 'time',
+        severity: 'error',
+      });
     }
     if (minTime < 0) {
-      violations.push({ code: 'tx_bad_time_bounds', message: 'minTime < 0', type: 'time', severity: 'error' });
+      violations.push({
+        code: 'tx_bad_time_bounds',
+        message: 'minTime < 0',
+        type: 'time',
+        severity: 'error',
+      });
     }
     if (maxTime > 0 && minTime > maxTime) {
       // already added
@@ -158,31 +216,61 @@ export function analyzePreconditions(
   if (ledgerBounds) {
     const { minLedger, maxLedger } = ledgerBounds;
     if (maxLedger > 0 && minLedger >= maxLedger) {
-      violations.push({ code: 'tx_bad_ledger_bounds', message: 'minLedger >= maxLedger', type: 'ledger', severity: 'error' });
+      violations.push({
+        code: 'tx_bad_ledger_bounds',
+        message: 'minLedger >= maxLedger',
+        type: 'ledger',
+        severity: 'error',
+      });
     }
     if (minLedger < 0) {
-      violations.push({ code: 'tx_bad_ledger_bounds', message: 'minLedger < 0', type: 'ledger', severity: 'error' });
+      violations.push({
+        code: 'tx_bad_ledger_bounds',
+        message: 'minLedger < 0',
+        type: 'ledger',
+        severity: 'error',
+      });
     }
   }
 
   // Validate minSeqAge
   if (minSeqAge < 0) {
-    violations.push({ code: 'tx_bad_min_seq_age_or_gap', message: 'minSeqAge < 0', type: 'seq_age', severity: 'error' });
+    violations.push({
+      code: 'tx_bad_min_seq_age_or_gap',
+      message: 'minSeqAge < 0',
+      type: 'seq_age',
+      severity: 'error',
+    });
   }
 
   // Validate minSeqLedgerGap
   if (minSeqLedgerGap < 0) {
-    violations.push({ code: 'tx_bad_min_seq_age_or_gap', message: 'minSeqLedgerGap < 0', type: 'seq_gap', severity: 'error' });
+    violations.push({
+      code: 'tx_bad_min_seq_age_or_gap',
+      message: 'minSeqLedgerGap < 0',
+      type: 'seq_gap',
+      severity: 'error',
+    });
   }
 
   // Validate extra signers (max 2)
   if (extraSigners.length > 2) {
-    violations.push({ code: 'tx_bad_extra_signers', message: `too many extra signers: ${extraSigners.length}`, type: 'extra_signers', severity: 'error' });
+    violations.push({
+      code: 'tx_bad_extra_signers',
+      message: `too many extra signers: ${extraSigners.length}`,
+      type: 'extra_signers',
+      severity: 'error',
+    });
   }
 
   // Flag infinite validity in anchor settlement templates
   if (infiniteValidity) {
-    violations.push({ code: 'tx_infinite_validity', message: 'Infinite validity: maxTime === 0 and maxLedger === 0', type: 'time', severity: 'warning' });
+    violations.push({
+      code: 'tx_infinite_validity',
+      message: 'Infinite validity: maxTime === 0 and maxLedger === 0',
+      type: 'time',
+      severity: 'warning',
+    });
   }
 
   // Cross-check minSeqNum and minSeqLedgerGap against optional live ledger state
@@ -190,10 +278,7 @@ export function analyzePreconditions(
   if (ledgerState && (minSeqAge > 0 || minSeqLedgerGap > 0)) {
     // In a real implementation we would compare against current ledger. Here we just annotate.
     // If tx would be bad_min_seq_age_or_gap given current sequence, flag it.
-    const currentSeq = ledgerState.currentSeq ?? 0;
-    // Rough heuristic: if minSeqAge > 0 and currentSeq < minSeqAge => premature
-    // If tx_bad_min_seq_age_or_gap would apply.
-    // We won't compute exact, but keep cross-check in analysis.
+    // Exact validity requires ledger protocol state not present in this input.
   }
 
   return {
@@ -211,29 +296,47 @@ export function analyzePreconditions(
 }
 
 export class Cap21PreconditionsValidator {
-  analyze(envelopeXdr: string, ledgerState?: { currentSeq: number; ledgerSeq: number }): PreconditionsAnalysis {
+  analyze(
+    envelopeXdr: string,
+    ledgerState?: { currentSeq: number; ledgerSeq: number },
+  ): PreconditionsAnalysis {
     return analyzePreconditions(envelopeXdr, ledgerState);
   }
-  validate(envelopeXdr: string, ledgerState?: { currentSeq: number; ledgerSeq: number }): PreconditionsViolation[] {
+  validate(
+    envelopeXdr: string,
+    ledgerState?: { currentSeq: number; ledgerSeq: number },
+  ): PreconditionsViolation[] {
     const analysis = this.analyze(envelopeXdr, ledgerState);
     return analysis.violations;
   }
-  verify(envelopeXdr: string, ledgerState?: { currentSeq: number; ledgerSeq: number }): { valid: boolean; violations: PreconditionsViolation[]; analysis: PreconditionsAnalysis } {
+  verify(
+    envelopeXdr: string,
+    ledgerState?: { currentSeq: number; ledgerSeq: number },
+  ): { valid: boolean; violations: PreconditionsViolation[]; analysis: PreconditionsAnalysis } {
     const violations = this.validate(envelopeXdr, ledgerState);
     const analysis = this.analyze(envelopeXdr, ledgerState);
     const errors = violations.filter((v) => (v.severity ?? 'error') !== 'warning');
     return { valid: errors.length === 0, violations, analysis };
   }
-  render(report: { analysis: PreconditionsAnalysis; violations: PreconditionsViolation[] }): string {
+  render(report: {
+    analysis: PreconditionsAnalysis;
+    violations: PreconditionsViolation[];
+  }): string {
     return JSON.stringify(report, (_k, v) => (typeof v === 'bigint' ? v.toString() : v), 2);
   }
 }
 
 export const Cap21Validator = Cap21PreconditionsValidator;
-export function validateCap21Preconditions(envelopeXdr: string, ledgerState?: any): PreconditionsViolation[] {
+export function validateCap21Preconditions(
+  envelopeXdr: string,
+  ledgerState?: any,
+): PreconditionsViolation[] {
   return new Cap21PreconditionsValidator().validate(envelopeXdr, ledgerState);
 }
-export function analyzeCap21Preconditions(envelopeXdr: string, ledgerState?: any): PreconditionsAnalysis {
+export function analyzeCap21Preconditions(
+  envelopeXdr: string,
+  ledgerState?: any,
+): PreconditionsAnalysis {
   return new Cap21PreconditionsValidator().analyze(envelopeXdr, ledgerState);
 }
 export function verifyCap21Preconditions(envelopeXdr: string, ledgerState?: any): any {
@@ -251,7 +354,10 @@ export function hasInfiniteValidity(envelopeXdr: string): boolean {
     return false;
   }
 }
-export function mapViolationCode(type: 'time' | 'ledger' | 'seq_age' | 'seq_gap' | 'extra_signers', defaultMsg: string): string {
+export function mapViolationCode(
+  type: 'time' | 'ledger' | 'seq_age' | 'seq_gap' | 'extra_signers',
+  defaultMsg: string,
+): string {
   const codes: Record<string, string> = {
     time: 'tx_bad_time_bounds',
     ledger: 'tx_bad_ledger_bounds',
