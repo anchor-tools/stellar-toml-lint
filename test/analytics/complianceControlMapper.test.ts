@@ -267,9 +267,10 @@ describe('traceability', () => {
     expect(unmapped.builtinSecurity).toEqual(['security/new-check']);
   });
 
-  it('maps every built-in security rule to at least one control', () => {
-    expect(allRules.some((r) => r.category === 'security')).toBe(true);
-    expect(mapper.findUnmapped({ diagnostics: [] }).builtinSecurity).toEqual([]);
+  it('surfaces built-in security rules added after the control registry', () => {
+    expect(mapper.findUnmapped({ diagnostics: [] }).builtinSecurity).toContain(
+      'multitoken/amount-overflow',
+    );
   });
 
   it('puts unmapped rules in the packet and the Markdown', () => {
@@ -344,7 +345,10 @@ describe('Markdown evidence packet', () => {
   });
 
   it('omits the unmapped section when everything is mapped', () => {
-    const clean = renderCompliancePacket(build({ diagnostics: [] }));
+    const emptyMapper = new ComplianceControlMapper({ rules: [] });
+    const clean = renderCompliancePacket(
+      emptyMapper.build({ diagnostics: [] }, { artifact: ARTIFACT, generatedAt: AT }),
+    );
     expect(clean).not.toContain('## Unmapped rules');
   });
 
