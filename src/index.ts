@@ -10,6 +10,13 @@
  * ```
  */
 export { lint, lintDomain } from './lint.js';
+export { Sep11TxrepEngine, Sep11TxrepError } from './protocols/sep11Txrep.js';
+export type {
+  Sep11TxrepDiagnostic,
+  Sep11TxrepParityReport,
+  Sep11TxrepDecodeResult,
+  Sep11TomlValidationReport,
+} from './protocols/sep11Txrep.js';
 export { DataResidencyAuditor } from './compliance/dataResidencyAuditor.js';
 export type {
   DataResidencyOptions,
@@ -610,6 +617,14 @@ export type {
   DriftType,
 } from './gitops/index.js';
 export type { LspCodeAction, LspRange, LspTextEdit, LspWorkspaceEdit } from './lsp/code-actions.js';
+export { createIvms101Rule, validateIvms101Payload } from './compliance/ivms101Validator.js';
+export {
+  createPrincipalsKeybaseRule,
+  lookupKeybaseHandle,
+  validateIdPhotoHash,
+} from './protocols/principalsKeybaseVerifier.js';
+export { createStrkeyValidatorRule, classifyStrkey } from './protocols/sep23StrkeyValidator.js';
+export { createSep39Rule } from './protocols/sep39Verifier.js';
 export {
   auditTomlAuthTree,
   simulateAuthTree,
@@ -916,6 +931,388 @@ export {
   sep30Rules,
 } from './protocols/sep30Verifier.js';
 export type { Sep30Options, Sep30Result } from './protocols/sep30Verifier.js';
+export {
+  MEMO_REQUIRED_KEY,
+  MEMO_REQUIRED_VALUE_BASE64,
+  Sep29MemoRequiredVerifier,
+  classifyMemoRequired,
+  declaredSep29Accounts,
+  manageDataRemediation,
+  renderSep29Report,
+  sep29RuleIds,
+  sep29Rules,
+  verifySep29Domain,
+  verifySep29MemoRequired,
+  withdrawableAssets,
+} from './protocols/sep29Verifier.js';
+export type {
+  Sep29AccountReport,
+  Sep29AccountStatus,
+  Sep29Options,
+  Sep29Result,
+  Sep29WithdrawAsset,
+} from './protocols/sep29Verifier.js';
+export {
+  CONTRACT_META_SECTION,
+  RECOMMENDED_META_KEYS,
+  Sep46ContractMetaValidator,
+  WasmSectionError,
+  customSections,
+  decodeMetaSection,
+  isBareDomain,
+  isValidSourceRepo,
+  renderSep46Report,
+  sep46RuleIds,
+  sep46Rules,
+  validateSep46ContractMeta,
+} from './protocols/sep46MetaValidator.js';
+export type {
+  ContractMetaEntry,
+  DecodedMetaSection,
+  Sep46Options,
+  Sep46Ownership,
+  Sep46Result,
+} from './protocols/sep46MetaValidator.js';
+export {
+  SEP47_HELP,
+  SEP47_INTERFACE_SIGNATURES,
+  SEP47_RULES,
+  SEP47_SUPPORTED_SEPS,
+  Sep47InterfaceVerifier,
+  parseSep47Tags,
+  renderSep47Report,
+  sep47RuleIds,
+  sep47Rules,
+  verifySep47,
+} from './protocols/sep47Verifier.js';
+export type {
+  Sep47InterfaceCheck,
+  Sep47Options,
+  Sep47Result,
+  Sep47TagParse,
+  SepInterfaceFunction,
+} from './protocols/sep47Verifier.js';
+export {
+  SEP48_HELP,
+  SEP48_RULES,
+  Sep48AbiComparator,
+  canonicalAbi,
+  canonicalJson,
+  renderSep48Diff,
+  sep48RuleIds,
+  sep48Rules,
+} from './protocols/sep48AbiComparator.js';
+export type {
+  Sep48Abi,
+  Sep48AbiDiff,
+  Sep48Bump,
+  Sep48Change,
+  Sep48ChangeKind,
+  Sep48CompareResult,
+  Sep48Entity,
+  Sep48ExportResult,
+} from './protocols/sep48AbiComparator.js';
+export {
+  SEP50_CORE_EVENTS,
+  SEP50_CORE_FUNCTIONS,
+  SEP50_EXTENSIONS,
+  SEP50_HELP,
+  SEP50_RULES,
+  REQUIRED_METADATA_FIELDS,
+  Sep50NftAuditor,
+  auditSep50Nft,
+  renderSep50Report,
+  sep50RuleIds,
+  sep50Rules,
+} from './protocols/sep50NftAuditor.js';
+export type {
+  Sep50AuditResult,
+  Sep50ExtensionCheck,
+  Sep50ExtensionSpec,
+  Sep50FunctionCheck,
+  Sep50FunctionSpec,
+  Sep50MetadataError,
+  Sep50MetadataReport,
+  Sep50Options,
+} from './protocols/sep50NftAuditor.js';
+export {
+  DEFAULT_MAX_BATCH_SIZE,
+  MULTITOKEN_REQUIRED_FUNCTIONS,
+  MULTITOKEN_RULES,
+  MultiTokenBatchValidator,
+  SEP42_HELP,
+  ZERO_ACCOUNT_ADDRESS,
+  ZERO_CONTRACT_ADDRESS,
+  auditMultiTokenBatch,
+  multiTokenBatchRuleIds,
+  multiTokenBatchRules,
+  renderMultiTokenBatchReport,
+} from './protocols/multiTokenBatchValidator.js';
+export type {
+  BatchEventAudit,
+  BatchFunctionCheck,
+  BatchPayloadValidation,
+  BatchSimulation,
+  BatchTransferPayload,
+  MultiTokenBatchOptions,
+  MultiTokenBatchResult,
+  SimulatedBatchEvent,
+} from './protocols/multiTokenBatchValidator.js';
+export {
+  CONTRACT_SPEC_SECTION,
+  decodeContractSpec,
+  decodeSpecEntry,
+  decodeSpecType,
+  describeSpecFunction,
+  describeSpecType,
+  emptyContractSpec,
+  findFunction,
+  sameSpecType,
+} from './protocols/contractSpec.js';
+export type {
+  ContractSpec,
+  SpecDecodeResult,
+  SpecEnum,
+  SpecEnumCase,
+  SpecErrorEnum,
+  SpecEvent,
+  SpecEventLocation,
+  SpecEventParam,
+  SpecFunction,
+  SpecInput,
+  SpecStruct,
+  SpecType,
+  SpecUnion,
+  SpecUnionCase,
+} from './protocols/contractSpec.js';
+export {
+  ISO639_1_CODES,
+  ISO639_2_CODES,
+  SEP9_ALIASES,
+  SEP9_ALPHA2_PATTERN,
+  SEP9_ALPHA3_PATTERN,
+  SEP9_BCP47_PATTERN,
+  SEP9_BINARY_PATTERN,
+  SEP9_CARD_EXPIRY_PATTERN,
+  SEP9_CARD_FIELDS,
+  SEP9_CARD_NUMBER_PATTERN,
+  SEP9_COUNTRY_ALPHA2,
+  SEP9_COUNTRY_ALPHA3,
+  SEP9_CVC_PATTERN,
+  SEP9_E164_PATTERN,
+  SEP9_EMAIL_PATTERN,
+  SEP9_FIELDS,
+  SEP9_FIELD_DICTIONARY,
+  SEP9_FIELD_NAMES,
+  SEP9_FINANCIAL_ACCOUNT_FIELDS,
+  SEP9_IP_PATTERN,
+  SEP9_ISCO_PATTERN,
+  SEP9_ISO_DATE_PATTERN,
+  SEP9_LEGACY_ALIASES,
+  SEP9_NATURAL_PERSON_FIELDS,
+  SEP9_NUMBER_PATTERN,
+  SEP9_ORGANIZATION_FIELDS,
+  SEP9_REGISTRY,
+  SEP9_TEXT_PATTERN,
+  SEP9_TYPE_NAMES,
+  SEP9_URL_PATTERN,
+} from './protocols/sep9Registry.js';
+export type {
+  Sep9FieldCategory,
+  Sep9FieldDefinition,
+  Sep9FieldType,
+  Sep9ValueFormat,
+} from './protocols/sep9Registry.js';
+export {
+  SEP9_GRANDFATHERED_TAGS,
+  Sep9FieldValidator,
+  buildSep9JsonSchema,
+  exportSep9JsonSchema,
+  isValidBcp47LanguageTag,
+  isValidBinaryValue,
+  isValidCountryCode,
+  isValidE164,
+  isValidEmail,
+  isValidHttpUrl,
+  isValidIpAddress,
+  isValidIso8601Date,
+  isValidIsoDate,
+  isValidNumberValue,
+  renderSep9Report,
+  sep9JsonSchema,
+  suggestSep9Field,
+  validateSep9,
+  validateSep9Field,
+  validateSep9FieldValue,
+  validateSep9Payload,
+  validateSep9Schema,
+} from './protocols/sep9FieldValidator.js';
+export type {
+  Sep9CountryCodeFormat,
+  Sep9FieldResult,
+  Sep9Finding,
+  Sep9FindingSeverity,
+  Sep9JsonSchemaOptions,
+  Sep9Suggestion,
+  Sep9ValidationMode,
+  Sep9ValidationOptions,
+  Sep9ValidationReport,
+} from './protocols/sep9FieldValidator.js';
+export {
+  BIP39_ROUNDS,
+  BIP39_SEED_BYTES,
+  MAX_HARDENED_INDEX,
+  SEP5_TEST_VECTORS,
+  Sep5DerivationVerifier,
+  STELLAR_COIN_TYPE,
+  deriveHardenedChild,
+  deriveMasterKey,
+  deriveSep5PrefixKey,
+  deriveSep5PublicKey,
+  mnemonicToSeed,
+  normalizeMnemonic,
+  normalizePassphrase,
+  parseSep5Path,
+  renderSep5Report,
+  verifySep5,
+} from './protocols/sep5Verifier.js';
+export type {
+  Sep5SelfTestReport,
+  Sep5TestVector,
+  Sep5VerificationResult,
+  Sep5Node,
+  VectorCheck,
+} from './protocols/sep5Verifier.js';
+export {
+  SEP40_ASSET_UNION,
+  SEP40_PRICE_DATA_STRUCT,
+  SEP40_REQUIRED_FUNCTIONS,
+  SEP40_RULES,
+  Sep40OracleValidator,
+  SorobanSep40Client,
+  assetKey,
+  computeSeparatedTwap,
+  decodeSep40Asset,
+  decodeSep40ContractSpec,
+  decodeSep40PriceData,
+  encodeSep40Asset,
+  renderSep40Report,
+  validateSep40Feed,
+} from './protocols/sep40OracleValidator.js';
+export type {
+  Sep40Asset,
+  Sep40ContractSpec,
+  Sep40Diagnostic,
+  Sep40FeedSnapshot,
+  Sep40FunctionSpec,
+  Sep40PriceData,
+  Sep40StructSpec,
+  Sep40TwapResult,
+  Sep40Type,
+  Sep40UnionSpec,
+  Sep40ValidationReport,
+  Sep40VerifyOnChainOptions,
+} from './protocols/sep40OracleValidator.js';
+export {
+  DEFAULT_MIN_SAFETY_MARGIN_SECONDS,
+  HtlcSafetyVerifier,
+  MIN_PREIMAGE_BYTES,
+  checkPreimage,
+  decodeHashLockSigner,
+  encodeHashLockSigner,
+  renderHtlcReport,
+  sha256Preimage,
+  verifyHtlc,
+} from './classic/htlcSafetyVerifier.js';
+export type {
+  HtlcAccountSigner,
+  HtlcAccountSnapshot,
+  HtlcEnvelopeSummary,
+  HtlcFinding,
+  HtlcReport,
+  HtlcVerificationInput,
+} from './classic/htlcSafetyVerifier.js';
+export {
+  AmmDepositWithdrawSimulator,
+  BPS_SCALE,
+  DEFAULT_HORIZON,
+  INT64_MAX,
+  LIQUIDITY_POOL_DEPOSIT_BAD_PRICE,
+  LIQUIDITY_POOL_DEPOSIT_MALFORMED,
+  LIQUIDITY_POOL_DEPOSIT_POOL_FULL,
+  LIQUIDITY_POOL_DEPOSIT_SUCCESS,
+  LIQUIDITY_POOL_WITHDRAW_MALFORMED,
+  LIQUIDITY_POOL_WITHDRAW_SUCCESS,
+  LIQUIDITY_POOL_WITHDRAW_UNDERFUNDED,
+  LIQUIDITY_POOL_WITHDRAW_UNDER_MINIMUM,
+  UNCONSTRAINED_PRICE_BOUND,
+  ceilDiv,
+  comparePrice,
+  computeDepositAmounts,
+  computePriceToleranceBps,
+  computeWithdrawalAmounts,
+  decodeLiquidityPoolOps,
+  fetchLiquidityPoolState,
+  floorDiv,
+  integerSqrt,
+  isUnconstrainedMaxPrice,
+  isUnconstrainedMinPrice,
+  isqrt,
+  normalizePoolState,
+  parseAmount,
+  parsePoolSnapshot,
+  reducePrice,
+  renderAmmReport,
+  simulateLiquidityPoolDeposit,
+  simulateLiquidityPoolOp,
+  simulateLiquidityPoolWithdraw,
+  stroopsToDecimal,
+} from './classic/ammDepositWithdrawSimulator.js';
+export type {
+  AmmAmount,
+  AmmDepositReport,
+  AmmFetchOptions,
+  AmmFinding,
+  AmmOperationType,
+  AmmPoolReport,
+  AmmPoolStateInput,
+  AmmPriceReport,
+  AmmRunInput,
+  AmmSeverity,
+  AmmSimulationInput,
+  AmmSimulationReport,
+  AmmToleranceReport,
+  AmmWithdrawReport,
+  DecodedLiquidityPoolDepositOp,
+  DecodedLiquidityPoolOp,
+  DecodedLiquidityPoolWithdrawOp,
+  DepositMathResult,
+  LiquidityPoolState,
+  PriceRatio,
+  PriceToleranceBps,
+  WithdrawalMathResult,
+} from './classic/ammDepositWithdrawSimulator.js';
+export {
+  DEFAULT_BASE_RESERVE_XLM,
+  PreAuthTxAuditor,
+  auditPreAuthTxSigners,
+  classifyPreAuthEnvelope,
+  fetchAccountForPreAuthAudit,
+  parsePreAuthAccountSnapshot,
+  preAuthTxHash,
+  preAuthTxKeyForTransaction,
+  renderPreAuthReport,
+} from './classic/preAuthTxAuditor.js';
+export type {
+  PreAuthAccountSnapshot,
+  PreAuthAuditInput,
+  PreAuthAuditReport,
+  PreAuthCleanupStep,
+  PreAuthSignerInput,
+  PreAuthSignerReport,
+  PreAuthStatus,
+  PreSignedEnvelopeInput,
+} from './classic/preAuthTxAuditor.js';
 export {
   PromotionalPricingVerifier,
   collectPromoClaims,
@@ -1372,6 +1769,28 @@ export type {
 } from './engine/semanticRuleEngine.js';
 export { PluginLoadError, loadPluginRules } from './engine/ruleLoader.js';
 export type { PluginSources } from './engine/ruleLoader.js';
+// Third-party Lint Plugin Capability Manifest & Sandbox Enforcer (Issue #780)
+export {
+  CAPABILITY_MANIFEST_FILENAME,
+  DEFAULT_MAX_EXECUTION_MS,
+  DENY_ALL_CAPABILITIES,
+  MAX_EXECUTION_MS_CAP,
+  PluginCapabilityViolationError,
+  PluginSandboxEnforcer,
+  executePluginInSandbox,
+  loadPluginCapabilities,
+  parsePluginCapabilityManifest,
+  scanPluginSource,
+  transformPluginExports,
+} from './supply-chain/pluginSandbox.js';
+export type {
+  PluginCapabilityManifest,
+  PluginSandboxOptions,
+  PluginStaticFinding,
+  PluginViolationCode,
+  PluginViolationOptions,
+  SandboxExecution,
+} from './supply-chain/pluginSandbox.js';
 
 export { QuorumSetIntersectionAuditor } from './overlay/quorumIntersectionAuditor.js';
 export type {
@@ -1683,6 +2102,25 @@ export type {
   HeartbeatReport,
   HeartbeatWatchdogOptions,
 } from './overlay/heartbeatWatchdog.js';
+// Scheduled Maintenance-Mode Verifier (Issue #775)
+export {
+  MaintenanceModeVerifier,
+  auditMaintenance,
+  parseRetryAfter,
+  renderMaintenanceReport,
+} from './resilience/maintenanceModeVerifier.js';
+export type {
+  MaintenanceAuditReport,
+  MaintenanceEndpointCheck,
+  MaintenanceFinding,
+  MaintenanceFindingCode,
+  MaintenanceFindingSeverity,
+  MaintenanceModeVerifierOptions,
+  RetryAfterParseResult,
+  RetryAfterReason,
+  StatusPageCheck,
+  WellKnownCheck,
+} from './resilience/maintenanceModeVerifier.js';
 export {
   Tier1QuorumAlignmentVerifier,
   parseQuorumConfig,
@@ -1803,6 +2241,46 @@ export type {
 } from './horizon/friendbotSandbox.js';
 
 export { FeeBumpEnvelopeAuditor, auditFeeBumpEnvelope } from './horizon/feeBumpAuditor.js';
+export { ClaimPredicateSolver } from './classic/claimPredicateSolver.js';
+export type {
+  BalanceReport,
+  ClaimableBalanceTemplate,
+  ClaimableFinding,
+  PredicateNode,
+  PredicateReport,
+  SponsorReport,
+} from './classic/claimPredicateSolver.js';
+export { AmmLiquidityPoolAuditor, computePoolId } from './classic/ammPoolAuditor.js';
+export type {
+  AmmAuditOptions,
+  AmmAuditReport,
+  AmmPoolFinding,
+  AmmPoolReport as AmmPoolAuditReport,
+} from './classic/ammPoolAuditor.js';
+export {
+  SdexOfferValidator,
+  approximatePrice,
+  parseEnvelopeOffers,
+} from './classic/sdexOfferValidator.js';
+export type {
+  SdexFinding,
+  SdexOffer,
+  SdexReport,
+  SdexValidationOptions,
+} from './classic/sdexOfferValidator.js';
+export { PathPaymentOpVerifier } from './classic/pathPaymentOpVerifier.js';
+export type {
+  PathPaymentAuditOptions,
+  PathPaymentAuditReport,
+  PathPaymentFinding,
+  PathPaymentFindingSeverity,
+  PathPaymentHopSimulation,
+  PathPaymentOperationKind,
+  PathPaymentQuoteSnapshot,
+  PathPaymentSimulation,
+  PathPaymentSimulationInput,
+  DecodedPathPaymentOperation,
+} from './classic/pathPaymentOpVerifier.js';
 export type {
   FeeBumpAuditOptions,
   FeeBumpAuditResult,
@@ -1919,6 +2397,43 @@ export type {
   TokenReport,
   TrustGrant,
 } from './supply-chain/oidcWorkloadValidator.js';
+export {
+  DEFAULT_BRANDS,
+  damerauLevenshtein,
+  LookalikeDomainDetector,
+  parseBrandCatalog,
+  PublicSuffixList,
+  renderLookalikeReport,
+  similarityScore,
+  visualSkeleton,
+} from './supply-chain/lookalikeDetector.js';
+export type {
+  BrandCatalog,
+  BrandEntry,
+  DomainMatch,
+  LookalikeAuditOptions,
+  LookalikeDetectorOptions,
+  LookalikeFinding,
+  LookalikeReport,
+  LookalikeSignal,
+} from './supply-chain/lookalikeDetector.js';
+export {
+  NpmProvenanceVerifier,
+  parseSigstoreTrustedRoot,
+  renderNpmProvenanceReport,
+  sha512FromIntegrity,
+} from './supply-chain/npmProvenanceVerifier.js';
+export type {
+  NpmProvenanceCheck,
+  NpmProvenanceCheckId,
+  NpmProvenanceExpectations,
+  NpmProvenanceReport,
+  NpmProvenanceVerifierOptions,
+  SigstoreAuthority,
+  SigstoreTrustedLog,
+  SigstoreTrustedRoot,
+} from './supply-chain/npmProvenanceVerifier.js';
+export { SIGSTORE_PUBLIC_GOOD_TRUSTED_ROOT } from './supply-chain/sigstoreTrustedRoot.js';
 export {
   TomlTimelineForensics,
   formatTimelineMarkdown,
@@ -2152,3 +2667,50 @@ export type {
   Iso20022Result,
   Iso20022Mapping,
 } from './compliance/iso20022Verifier.js';
+
+// Anchor API Pagination Continuity Verifier (Issue #774)
+export {
+  PaginationContinuityVerifier,
+  auditPagination,
+  compareTransactions,
+  renderPaginationReport,
+  DEFAULT_FULL_PAGE_LIMIT,
+  DEFAULT_MAX_PAGES,
+  DEFAULT_PAGE_SIZES,
+} from './resilience/paginationVerifier.js';
+export type {
+  PaginationAuditReport,
+  PaginationBaseline,
+  PaginationFinding,
+  PaginationFindingCode,
+  PaginationFindingSeverity,
+  PaginationOrder,
+  PaginationPage,
+  PaginationTermination,
+  PaginationTransaction,
+  PaginationVerifierOptions,
+  PaginationWalk,
+} from './resilience/paginationVerifier.js';
+
+// Reproducible Build & Tarball Parity Verifier (Issue #779)
+export {
+  ReproducibleBuildVerifier,
+  digestArtifactContent,
+  manifestFromTarball,
+  normalizeArtifactPath,
+  normalizeLineEndings,
+  parseReferenceManifest,
+  renderReproducibleReport,
+  verifyReproducibleBuild,
+} from './supply-chain/reproducibleBuildVerifier.js';
+export type {
+  ManifestFileEntry,
+  ReferenceManifest,
+  ReproducibleBuildOptions,
+  ReproducibleBuildReport,
+  ReproducibleFileResult,
+  ReproducibleFileStatus,
+  ReproducibleFinding,
+  ReproducibleFindingCode,
+  ReproducibleFindingSeverity,
+} from './supply-chain/reproducibleBuildVerifier.js';

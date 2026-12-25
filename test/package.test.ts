@@ -19,11 +19,12 @@ describe('package metadata', () => {
     expect(declared).toBe(pkg.version);
   });
 
-  it('declares the two runtime dependencies and no more', () => {
+  it('declares the runtime dependencies and no more', () => {
     // This tool runs inside other people's CI, so dependency growth is a
     // deliberate decision rather than an accident.
     expect(Object.keys(pkg.dependencies).sort()).toEqual([
       '@stellar/stellar-base',
+      'fast-xml-parser',
       'openpgp',
       'smol-toml',
     ]);

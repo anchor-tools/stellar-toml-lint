@@ -1,0 +1,15 @@
+{
+  "description": "A batch with mismatched lengths must revert atomically: no sub-transfer is applied and no event is emitted.",
+  "payload": {
+    "tokenIds": [1, 2],
+    "recipients": [
+      "GDVEU3DD4KOFECV66VIHWEZOYX4ZKR3WV27L464SIIPOU2IUI3JCZA57",
+      "CADQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQP5KR"
+    ],
+    "amounts": [100]
+  },
+  "events": [],
+  "reverted": true,
+  "appliedCount": 0,
+  "failedAt": 0
+}

@@ -75,7 +75,7 @@ chmod +x stellar-toml-lint-linux-x64
 sudo install -m 0755 stellar-toml-lint-linux-x64 /usr/local/bin/stellar-toml-lint
 ```
 
-Assets are published for Linux x64 (glibc and musl), Linux ARM64, macOS Intel, macOS Apple Silicon, and Windows x64. These binaries have no Node.js runtime dependency. The npm package remains available for Node.js 20+ users. Runtime dependencies for the npm package are `smol-toml`, `@stellar/stellar-base`, and `openpgp`; the pure-JS `@noble/curves` and `@noble/hashes` are installed transitively by `@stellar/stellar-base`.
+Assets are published for Linux x64 (glibc and musl), Linux ARM64, macOS Intel, macOS Apple Silicon, and Windows x64. These binaries have no Node.js runtime dependency. The npm package remains available for Node.js 20+ users. Runtime dependencies for the npm package are `smol-toml`, `@stellar/stellar-base`, `openpgp`, and `fast-xml-parser`; the pure-JS `@noble/curves` and `@noble/hashes` are installed transitively by `@stellar/stellar-base`.
 
 Releases are generated from Conventional Commits on `main`: `fix:` creates a patch release, `feat:` creates a minor release, and `BREAKING CHANGE:` creates a major release. The release workflow updates the npm and VS Code versions, changelog, GitHub release, and npm provenance.
 Commit a `.stellartomlrc.json` next to your `stellar.toml` to record the project's rule policy once
@@ -124,6 +124,22 @@ Checked 4 files: 3 passed, 1 failed (2 errors, 3 warnings)
 The exit code is `1` when any file fails and `0` when they all pass. The summary is appended by the
 `text` reporter only, so `-f json`, `-f sarif`, and `-f junit` output stays exactly as parseable as
 it was before.
+
+### Claimable balances, AMM pools and SDEX offers
+
+These commands print a JSON report and exit `1` on a high-severity finding, or `2` on bad input.
+Each accepts `--horizon-url <url>`.
+
+- `stellar-toml-lint audit-claimables --xdr <predicate_xdr>` solves a `ClaimPredicate` for its
+  remaining claim windows. `--sponsor <account>` audits live balances, and `--toml <file>` or
+  `--domain <domain>` audits those sponsored by the declared `ACCOUNTS`.
+- `stellar-toml-lint audit-amm-pools --domain <domain>` (or `--toml <file>`) audits the liquidity
+  pool of each `[[CURRENCIES]]` pair, including pairs with XLM. Price impact needs a USD reference:
+  USD-pegged currencies are recognised, and others can be given as
+  `--usd-price <native|CODE:ISSUER>=<price>`.
+- `stellar-toml-lint audit-sdex-offers --account <pubkey> [--max-spread-bps <n>]` audits open
+  offers. Add `--xdr <envelope_xdr>` to check a planned transaction against them (or alone, without
+  `--account`), `--min-amount <n>` for a dust limit and `--max-age-hours <n>` to flag stale offers.
 
 ### Clawback audit trail
 
@@ -232,6 +248,7 @@ and only `--write` changes the file. `--split` instead emits modular partials gr
 | `--verify-security-txt`       | Validate `/.well-known/security.txt` against RFC 9116 (also `verify-security-txt --domain <domain>`)                                           |
 | `--audit-ip-spoofing`         | Probe SEP endpoints with spoofed client IP headers for rate-limit bypass (requires `--check-network`)                                          |
 | `--audit-btc-reserves`        | Validate BTC `collateral_addresses`; with `--check-network` reconcile 6-conf UTXOs with supply                                                 |
+| `--audit-xno-reserves`        | Validate XNO `collateral_addresses`; with `--check-network` reconcile confirmed balances with supply                                           |
 | `--audit-opentelemetry`       | Probe SEP-6, SEP-24, SEP-31 and SEP-38 `/info` endpoints with W3C Trace Context headers and inspect response correlation evidence              |
 | `--audit-kyc-fsm`             | Audit SEP-12 customer status state machines for stuck or circular onboarding (use with `--domain`)                                             |
 | `--audit-cors`                | Probe every declared endpoint for wildcard-plus-credentials and unvalidated `Origin` CORS policies (OWASP)                                     |
@@ -298,14 +315,18 @@ stellar-toml-lint verify-ledger-chain --file ledger-001.xdr.gz
 
 ### Classic operation audits
 
-Two commands check a classic Stellar operation before anyone signs it. Neither signs or
-submits anything.
+Four commands check classic Stellar operations, signers and HTLCs before anyone signs it.
+None of them signs or submits anything.
 
 ```bash
 # Can this account be merged yet? What has to be cleared first?
 stellar-toml-lint simulate-merge --source G... --dest G... [--ledger <n>] [--format text|json]
 # What would this BumpSequenceOp do to the account and to its pre-signed envelopes?
 stellar-toml-lint audit-bump-seq --current-seq <n> --bump-to <m> [--envelopes <glob|dir>]
+# Are this HTLC's preimage, timeouts and escrow account lock safe?
+stellar-toml-lint verify-htlc --claim-xdr <xdr> --refund-xdr <xdr> [--preimage-hex <hex>]
+# Are any PreAuthTx (T...) signers dead state locking base reserve?
+stellar-toml-lint audit-preauth --account G... [--tx-dir <dir>] [--snapshot <file>]
 ```
 
 **`simulate-merge`** reads the source and destination from Horizon (`--horizon <url>`, default
@@ -349,15 +370,80 @@ numbers is a warning. With `--envelopes` (a file, a directory or a glob of base6
 Use `--network public|testnet|futurenet|<passphrase>` so the envelope hashes match your network.
 Exit code `1` when any finding is an error.
 
+**`verify-htlc`** checks a hash-locked (`X...`) HTLC claim/refund pair. It validates the `X...`
+signer, enforces a preimage of at least 32 bytes, and compares `sha256(preimage)` with the signer
+(`--preimage-hex <hex>` or `--preimage-file <file>`). It asserts the timeout ordering
+`T_refund_initiator > T_refund_responder + 3600s` (pass `--responder-refund-file <file>` for the
+responder chain refund, otherwise the claim envelope's `maxTime` is the responder cutoff) and flags
+margins below one hour. With `--account-snapshot <file>` and `--refund-signer <G...>` it also
+checks that the escrow master key weight is `0`, that the hash signer and refund signer each reach
+the medium threshold, and that no other single signer can extract funds alone.
+
+**`audit-preauth`** reads an account from `--snapshot <file>` or Horizon (`--horizon <url>`,
+default the public network) and inspects every `T...` (`PreAuthTx`) signer. `--tx-dir <dir>` (or
+`--tx-file <file>`) supplies pre-signed envelopes; each signer is matched by its transaction hash
+for the selected network and classified as `valid`, `queued`, `not-yet-valid`, `invalidated`
+(sequence passed), `expired`, `wrong-network`, `wrong-account` or `orphaned`. Dead signers each
+lock one base reserve (0.5 XLM by default, `--base-reserve <xlm>`), which the report totals, and
+the report recommends the `SetOptionsOp` that removes each dead signer (weight `0`).
+
 ### Soroban DeFi and wallet verifiers
 
-These commands read local JSON or WASM files only; they never contact the network.
+`verify-sep5` runs fully offline: it implements BIP-39 PBKDF2-HMAC-SHA512 seed expansion with
+NFKD normalization and SLIP-0010 Ed25519 hardened derivation in pure TypeScript, enforces the
+hardened-only `m/44'/148'/i'` layout (rejecting non-hardened and wrong coin-type paths), and
+`--self-test` checks all five official SEP-5 vectors (12-, 15- and 24-word mnemonics, plus a
+passphrased vector). The CLI refuses a mnemonic passed as `--mnemonic` unless
+`--test-vector-only` is set; use `--mnemonic-file` or stdin instead, and only `G...` public keys
+are ever printed — never the seed or a secret key.
+
+`verify-sep40` inspects the contract's `contractspecv0` section for the seven SEP-40 functions
+(`base`, `assets`, `decimals`, `resolution`, `price`, `prices`, `lastprice`), the `PriceData`
+struct and the `Asset` union (`Stellar(Address)` / `Other(Symbol)`). It simulates the read-only
+calls through Soroban RPC (`--rpc-url <url>`, or `--fixture <file>` with `wasmBase64` and `feed`
+for an offline run) and flags stale, future, misaligned, zero or negative prices, non-monotonic
+history, and TWAPs outside the record range. Exit code `1` on any error.
+
+`verify-sep29 --domain <domain>` reads every account the domain's `stellar.toml` declares
+(`ACCOUNTS` and each currency `issuer`) from Horizon and checks its SEP-29
+`config.memo_required` data entry. Only the single character `1` (base64 `MQ==`) counts:
+`"true"`, `"yes"` or `"1"` with whitespace is an error, because wallets ignore it. Muxed
+(`M...`) accounts are exempt. For each asset whose SEP-6 or SEP-24 `/info` enables withdrawals,
+at least one declared account for it must set the flag. Every finding says which `ManageData`
+operation fixes it. `--mock-fixtures <dir>` runs it offline against recorded responses, and
+`--no-info` skips the `/info` cross-check.
+
+```bash
+stellar-toml-lint verify-sep29 --domain anchor.example.com
+```
+
+`verify-sep46 --wasm <file.wasm>` reads a contract's SEP-46 `contractmetav0` sections (several
+are read as one, in file order; `contractenvmetav0` and `contractspecv0` are never touched) and
+decodes their `SCMetaEntry` XDR. It checks the SEP-55 keys: `home_domain` must be a bare domain and
+`source_repo` must be `github:<user>/<repo>` or an https repository URL. It also checks that
+`rsver`/`rssdkver` are semantic versions, and it flags duplicate keys, malformed entries and
+missing `home_domain`/`source_repo`. A contract with no metadata gets a warning, not a crash.
+`--domain` checks `home_domain` against a domain, and `--contract-id` fetches that domain's
+`stellar.toml` to prove it lists the contract. Without `--contract-id` it runs fully offline.
+
+```bash
+stellar-toml-lint verify-sep46 --wasm token.wasm --contract-id C... --domain example.com
+```
+
+The remaining commands in this section read local JSON or WASM files only; they never contact the network.
 
 ```bash
 # Check a WebAuthn passkey assertion before __check_auth hands it to secp256r1_verify:
 # rpIdHash, User Present / User Verified flags, origin, challenge binding to the
 # Soroban signature_payload, low-S form and the P-256 signature itself
 stellar-toml-lint verify-passkey --assertion assertion.json --domain wallet.example.com
+
+# Verify SEP-5 BIP-39 / SLIP-0010 derivation paths and the official SEP-5 test vectors
+stellar-toml-lint verify-sep5 --self-test
+stellar-toml-lint verify-sep5 --path "m/44'/148'/0'" --mnemonic-file mnemonic.txt
+
+# Validate a SEP-40 Soroban price-oracle contract spec, simulated feed, freshness and TWAP
+stellar-toml-lint verify-sep40 --contract-id C... --rpc-url https://soroban-testnet.stellar.org
 
 # Price BLS12-381 host calls (Protocol 22, CAP-0059) against the per-transaction CPU and memory
 # limits: a Groth16 verifier with 5 public inputs, or explicit MSM and pairing sizes. --params
@@ -381,6 +467,21 @@ stellar-toml-lint audit-git-sigs --range origin/main..HEAD --allowed-keys .githu
 
 # Audit the cloud trust policy that lets CI deploy, optionally against a sample token
 stellar-toml-lint audit-oidc-policy --policy trust-policy.json --token-file token.jwt
+
+# Flag asset icons that are near-identical copies of an official asset icon but issued by another key
+stellar-toml-lint audit-icon-clones --image icons/usdc.png --issuer GABC... --catalog icon-hashes.json
+
+# Verify a minisign-signed release manifest and stream-hash the target binary against it
+stellar-toml-lint verify-release --sums SHA256SUMS.txt --sig SHA256SUMS.txt.minisig --pubkey RW... --file stellar-toml-lint-linux-x64
+
+# Flag typosquatted, lookalike and combosquatted domains in a stellar.toml
+stellar-toml-lint audit-lookalikes stellar.toml --brands brands.json --home-domain example.com
+
+# Check a plugin's npm provenance before loading it
+curl -s https://registry.npmjs.org/-/npm/v1/attestations/@anchor-tools/rules@1.2.0 > attestations.json
+stellar-toml-lint verify-plugin-provenance --bundle attestations.json \
+  --repo 'https://github.com/anchor-tools/*' --package @anchor-tools/rules@1.2.0 \
+  --integrity sha512-... --ref refs/tags/v1.2.0
 ```
 
 Each command takes `--format json` and exits `0` on success, `1` on findings, and `2` on bad usage.
@@ -401,6 +502,38 @@ Each command takes `--format json` and exits `0` on success, `1` on findings, an
 - **`audit-oidc-policy`** reads AWS role trust policies, GCP workload identity pool providers, and
   Azure federated identity credentials, as JSON or YAML. It checks claims but does not verify the
   token's signature. Prefer `--token-file` to `--token`, which leaves the token in shell history.
+- **`audit-icon-clones`** decodes a PNG icon in pure TypeScript, computes a 64-bit perceptual dHash,
+  and flags near-identical copies (Hamming distance ≤ 8) of official asset icons unless the supplied
+  issuer matches the official issuer. Use `--catalog` to supply or override the official hash catalog.
+- **`verify-release`** verifies a minisign detached signature over a GNU `SHA256SUMS.txt` manifest
+  (Ed25519 legacy or BLAKE2b-512 prehashed), checks the trusted comment signature, parses the
+  manifest, stream-hashes the target binary with constant memory, and compares SHA-256 digests using
+  `crypto.timingSafeEqual`.
+- **`audit-lookalikes`** checks every URL, email and `HOST` in the file (`ORG_URL`, `DOCUMENTATION`,
+  `[[CURRENCIES]].toml`, SEP endpoints) against a catalog of anchor and issuer domains. It cuts each
+  host to its registrable domain first, so `api.stellar.org` is `stellar.org` and `user.github.io`
+  stays its own site. It flags domains within 2 Damerau-Levenshtein edits of a brand (`stellaar.org`),
+  lookalike letters (`rn`/`m`, `1`/`l`/`I`, `0`/`O`, `vv`/`w`, Cyrillic and Greek letters), Punycode
+  and mixed-script names, combosquats (`stellar-verify.org`, `lobstr-co.com`), and an `ORG_URL` that
+  names a brand the file is not served from. `--home-domain` (or `HOME_DOMAIN` in the file) sets the
+  domain the file is served from. Each finding gives the matched brand, the edit distance and a
+  similarity score between 0 and 1. `--brands` takes a JSON file of extra brands, as an array or as
+  `{ "brands": [...], "publicSuffixes": [...], "includeDefaults": false }`. The same name under
+  another suffix (`lobstr.com`) and a brand name with an unknown word (`stellar-wallets.com`) only
+  warn; warnings fail under `--strict`.
+- **`verify-plugin-provenance`** checks the Sigstore bundle that `npm publish --provenance` attaches,
+  with `node:crypto` alone (no `cosign`). `--bundle` takes the registry's attestation response, one
+  attestation from it, or a bare bundle. It checks that the Fulcio certificate chains to the trusted
+  root and was valid when Rekor recorded the entry, the DSSE signature over the SLSA v1 statement,
+  Rekor's signed entry timestamp, the RFC 6962 inclusion proof up to the signed checkpoint, and that
+  the Rekor entry recorded this signature, payload and certificate. The statement must name the
+  package (`--package`) and the tarball's SHA-512 (`--tarball` file or `--integrity` from
+  `package-lock.json`, compared with `crypto.timingSafeEqual`), and its workflow must match the
+  certificate. `--repo` is repeatable and takes a repository URL or an owner with `/*`; `--ref`
+  pins the Git ref. Only GitHub Actions provenance from bundles with a signed entry timestamp is
+  accepted, and certificate transparency (SCT) proofs are not checked. The Sigstore public-good
+  trusted root is built in; pass a newer `trusted_root.json` with `--trusted-root` after Sigstore
+  rotates keys.
 
 ### OpenTelemetry trace context audit
 
@@ -685,7 +818,8 @@ root, so a repository-level file covers everything beneath it.
 ```
 
 `rules` maps rule ids to `off`, `error`, `warning`, or `info`; `strict` and `maxWarnings` mirror
-`--strict` and `--max-warnings`. CLI flags always override the file, and so does `--preset`. A
+`--strict` and `--max-warnings`. `rpcPool` lists Horizon or Soroban RPC URLs for the
+[`rpc-pool`](#http-resilience-audits) failover pool. CLI flags always override the file, and so does `--preset`. A
 malformed file, an unknown top-level field, or an unknown rule id exits `2` — a config that is
 silently ignored is worse than one that fails, because the team believes the policy is recorded. A
 [rule plugin's](#rule-plugins) id counts as a rule id here, so a third-party check is tuned in this
@@ -1333,6 +1467,57 @@ jobs:
 This catches the failure mode nobody notices: a CDN or hosting change quietly dropping the
 `Access-Control-Allow-Origin` header, which makes the file unreadable to every browser-based wallet
 while looking perfectly fine to `curl`.
+
+### HTTP resilience audits
+
+Four commands check the transport layer in front of an anchor. All of them take `--format text|json`,
+exit `0` when clean, `1` when they find a problem, and `2` on a usage error.
+
+**Redirect chains.** `trace-redirects --url <url>` walks the chain one hop at a time
+(`redirect: "manual"`, 10 requests at most, `--max-hops` to change it), resolves relative `Location`
+headers per RFC 9110, and stops at the first revisited URL. It reports loops, chains longer than
+three redirects, `https:` to `http:` downgrades, `301`/`302` on a `--method POST` endpoint (use `307`
+or `308`), `Access-Control-Allow-Origin` disappearing partway down the chain, and cross-origin hops.
+With `--authorization` (the client sends an `Authorization` header) a cross-origin hop is an error,
+because the header may be forwarded. The probe itself never sends credentials. The output is a
+hop-by-hop trace followed by the direct URL to publish instead.
+
+```bash
+stellar-toml-lint trace-redirects --url https://example.com/.well-known/stellar.toml
+```
+
+**HTTP framing.** `audit-http-framing --url <url>` (or `--file stellar.toml` to audit every endpoint
+the file declares) sends one ordinary `GET` with `Connection: close` over a raw socket and parses the
+response as RFC 9112 requires. It reports `Content-Length` together with `Transfer-Encoding`,
+conflicting duplicate lengths, invalid or oversized chunk sizes, chunk data not followed by CRLF,
+a body that does not match its length, bytes after the final chunk, oversized header blocks, control
+characters in header values, bare LF line endings, and premature EOF, each with an RFC code and a
+proxy hardening hint. It is passive: no smuggling payload is ever sent, and reads are capped in bytes
+and time (`--max-header-bytes`, `--max-body-bytes`, `--timeout`).
+
+**Compression.** `audit-compression --url <url>` fetches without letting the runtime decompress,
+then decodes `gzip`, `deflate`, `br` and (on Node.js versions that ship it) `zstd` through bounded
+streams. Decoding aborts as soon as the output passes `--max-decompressed-bytes` (default 102400, the
+SEP-1 limit for `stellar.toml`) or `--max-ratio` (default 100:1), so a 10 KB bomb cannot grow the heap
+past the cap. It also flags plain text labelled `gzip`, a signature that belongs to another coding, and
+double compression. `SafeDecompressionGuard` is exported from `src/resilience/decompressionGuard.ts`
+for use in your own fetchers; its failures are `DecompressionLimitError` and `ContentEncodingError`.
+
+**RPC failover pool.** `rpc-pool --rpc-pool <url1,url2,...>` builds a prioritised pool of Horizon (or
+`--kind soroban`) endpoints, checks that every member reports the same network passphrase, sends one
+request through it and prints each member's circuit state, latency average and error rate. Each member
+has a `CLOSED`/`OPEN`/`HALF_OPEN` breaker: three consecutive 5xx, timeout or transport failures open
+it, a `429` opens it at once for the `Retry-After` period, and after the cooldown the next request
+probes it first. Routing prefers the lowest `EMA latency x (1 + 4 x error rate) + 25 ms x rank`. A
+member that reports a different network (a Testnet fallback behind a Mainnet primary) raises
+`NetworkMismatchError` and never serves a request; mixed pools are never used silently. Set the pool
+once in `.stellartomlrc.json` instead of passing the flag:
+
+```json
+{ "rpcPool": ["https://horizon.stellar.org", "https://horizon.example.com"] }
+```
+
+`RpcFailoverPool` takes an injectable clock, so cooldowns can be tested without sleeping.
 
 ### GitOps drift detection
 
