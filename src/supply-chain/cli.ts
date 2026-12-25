@@ -1,4 +1,5 @@
 /** Command-line front ends for the supply-chain audits. */
+import { createHash } from 'node:crypto';
 import {
   lstatSync,
   mkdirSync,
@@ -10,6 +11,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
+import { parse as parseToml } from 'smol-toml';
 import { formatText } from '../reporters.js';
 import {
   createGitRunner,
@@ -18,6 +20,7 @@ import {
   renderGitSignatureReport,
 } from './gitSignatureVerifier.js';
 import { IconPerceptualHashDetector, type IconCloneReport } from './iconHashDetector.js';
+import { LookalikeDomainDetector, renderLookalikeReport } from './lookalikeDetector.js';
 import {
   LICENSE_POLICIES,
   LicenseComplianceScanner,
@@ -35,6 +38,11 @@ import {
   parsePolicySource,
   renderOidcReport,
 } from './oidcWorkloadValidator.js';
+import {
+  NpmProvenanceVerifier,
+  renderNpmProvenanceReport,
+  sha512FromIntegrity,
+} from './npmProvenanceVerifier.js';
 import { printable } from './printable.js';
 import {
   ReleaseSignatureVerifier,
@@ -48,6 +56,8 @@ export const SUPPLY_CHAIN_COMMANDS: ReadonlySet<string> = new Set([
   'audit-oidc-policy',
   'audit-icon-clones',
   'verify-release',
+  'audit-lookalikes',
+  'verify-plugin-provenance',
 ]);
 
 export const SUPPLY_CHAIN_USAGE = `SUPPLY-CHAIN COMMANDS
@@ -77,6 +87,15 @@ export const SUPPLY_CHAIN_USAGE = `SUPPLY-CHAIN COMMANDS
                           --sig <SHA256SUMS.txt.minisig> --pubkey <RW...>
                           --file <binary> [--format text|json]
                           Verify a minisign-signed manifest and binary digest
+  stellar-toml-lint audit-lookalikes <stellar.toml> [--brands <catalog.json>]
+                          [--home-domain <domain>] [--strict] [--format text|json]
+                          Flag typosquatted, lookalike, and combosquatted domains
+  stellar-toml-lint verify-plugin-provenance --bundle <attestations.json>
+                          --repo <url> [--repo <url>...] (--tarball <file.tgz> |
+                          --integrity <sha512-...>) [--package <name@version>]
+                          [--ref <git-ref>] [--trusted-root <trusted_root.json>]
+                          [--format text|json]
+                          Verify an npm package's Sigstore provenance and Rekor proofs
 `;
 
 interface Flags {
@@ -153,6 +172,8 @@ export async function runSupplyChainCommand(command: string, argv: string[]): Pr
   if (command === 'audit-oidc-policy') return auditOidcPolicy(argv);
   if (command === 'audit-icon-clones') return auditIconClones(argv);
   if (command === 'verify-release') return verifyRelease(argv);
+  if (command === 'audit-lookalikes') return auditLookalikes(argv);
+  if (command === 'verify-plugin-provenance') return verifyPluginProvenance(argv);
   const [action, ...rest] = argv;
   if (action === 'create') return createBundle(rest);
   if (action === 'verify') return verifyBundle(rest);
@@ -288,6 +309,96 @@ async function verifyRelease(argv: string[]): Promise<number> {
     filePath: required(flags, '--file', 'verify-release'),
   });
   emit(flags, report, () => renderReleaseVerification(report));
+  return report.ok ? 0 : 1;
+}
+
+/**
+ * Splits out the one positional argument, which may come before or after the
+ * flags. Values of flags that take one are never mistaken for it.
+ */
+function takePositional(argv: string[], values: string[], usage: string): [string, string[]] {
+  const rest: string[] = [];
+  const positional: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] as string;
+    if ([...values, '--format'].includes(arg)) {
+      rest.push(arg, ...argv.slice(i + 1, i + 2));
+      i++;
+    } else if (arg.startsWith('-')) {
+      rest.push(arg);
+    } else {
+      positional.push(arg);
+    }
+  }
+  if (positional.length !== 1) throw new Error(usage);
+  return [positional[0] as string, rest];
+}
+
+function auditLookalikes(argv: string[]): number {
+  const values = ['--brands', '--home-domain'];
+  const [path, rest] = takePositional(
+    argv,
+    values,
+    'Usage: stellar-toml-lint audit-lookalikes <stellar.toml> [--brands <catalog.json>]',
+  );
+  const flags = parseFlags(rest, values, ['--strict']);
+  const brands = flags.one('--brands');
+  const homeDomain = flags.one('--home-domain');
+  const detector = new LookalikeDomainDetector(
+    brands === undefined ? {} : { catalog: parseJsonFile(brands) },
+  );
+  let doc: unknown;
+  try {
+    doc = parseToml(readFileSync(path, 'utf8'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== undefined) throw error;
+    throw new Error(`${path} is not valid TOML`, { cause: error });
+  }
+  const report = detector.audit(doc, homeDomain === undefined ? {} : { homeDomain });
+  emit(flags, report, () => renderLookalikeReport(report, basename(path)));
+  return report.ok && !(flags.has('--strict') && report.findings.length > 0) ? 0 : 1;
+}
+
+function verifyPluginProvenance(argv: string[]): number {
+  const command = 'verify-plugin-provenance';
+  const flags = parseFlags(argv, [
+    '--bundle',
+    '--repo',
+    '--tarball',
+    '--integrity',
+    '--package',
+    '--ref',
+    '--trusted-root',
+  ]);
+  const bundlePath = required(flags, '--bundle', command);
+  const repositories = flags.many('--repo');
+  if (repositories.length === 0) throw new Error(`${command} requires --repo.`);
+  const tarball = flags.one('--tarball');
+  const integrity = flags.one('--integrity');
+  if ((tarball === undefined) === (integrity === undefined)) {
+    throw new Error(`${command} requires either --tarball or --integrity.`);
+  }
+  const sha512 =
+    tarball === undefined
+      ? sha512FromIntegrity(integrity as string)
+      : createHash('sha512').update(readFileSync(tarball)).digest();
+  const spec = flags.one('--package');
+  const pkg = spec === undefined ? undefined : /^(@[^@/]+\/[^@/]+|[^@/]+)@([^@/]+)$/.exec(spec);
+  if (spec !== undefined && pkg === null) {
+    throw new Error('--package must be <name>@<version>, such as @anchor-tools/rules@1.2.0.');
+  }
+  const trustedRoot = flags.one('--trusted-root');
+  const ref = flags.one('--ref');
+  const verifier = new NpmProvenanceVerifier({
+    allowedRepositories: repositories,
+    ...(trustedRoot === undefined ? {} : { trustedRoot: parseJsonFile(trustedRoot) }),
+  });
+  const report = verifier.verify(parseJsonFile(bundlePath), {
+    sha512,
+    ...(pkg ? { name: pkg[1] as string, version: pkg[2] as string } : {}),
+    ...(ref === undefined ? {} : { ref }),
+  });
+  emit(flags, report, () => renderNpmProvenanceReport(report, basename(bundlePath)));
   return report.ok ? 0 : 1;
 }
 

@@ -41,6 +41,7 @@ import {
   renderFeeVersionMarkdown,
 } from './horizon/rpcFeeVersionTester.js';
 import { AUDIT_COMMANDS, runAuditCommand } from './horizon/auditCommands.js';
+import { Sep11TxrepEngine } from './protocols/sep11Txrep.js';
 import { assertKnownRule, loadConfig, parseConfig } from './config.js';
 import {
   IncrementalLintCache,
@@ -171,6 +172,20 @@ import {
   renderScorecard,
 } from './protocols/consumerProtectionVerifier.js';
 import { auditSep30Recovery } from './protocols/sep30Verifier.js';
+import { renderSep29Report, verifySep29Domain } from './protocols/sep29Verifier.js';
+import { renderSep46Report, validateSep46ContractMeta } from './protocols/sep46MetaValidator.js';
+import { renderSep47Report, verifySep47 } from './protocols/sep47Verifier.js';
+import { Sep48AbiComparator, renderSep48Diff } from './protocols/sep48AbiComparator.js';
+import { auditSep50Nft, renderSep50Report } from './protocols/sep50NftAuditor.js';
+import {
+  auditMultiTokenBatch,
+  renderMultiTokenBatchReport,
+} from './protocols/multiTokenBatchValidator.js';
+import {
+  Sep9FieldValidator,
+  buildSep9JsonSchema,
+  renderSep9Report,
+} from './protocols/sep9FieldValidator.js';
 import {
   Sep5DerivationVerifier,
   parseSep5Path,
@@ -410,6 +425,13 @@ import {
   renderMergeReport,
 } from './classic/accountMergeSimulator.js';
 import {
+  AmmDepositWithdrawSimulator,
+  parseAmount,
+  parsePoolSnapshot,
+  renderAmmReport,
+  type AmmPoolStateInput,
+} from './classic/ammDepositWithdrawSimulator.js';
+import {
   BumpSequenceAnalyzer,
   parseEnvelopeFile,
   parseSequence,
@@ -429,6 +451,19 @@ import {
   type PillarWeights,
 } from './analytics/leaderboardAggregator.js';
 import { SignedAttestationEngine } from './analytics/signedAttestation.js';
+import {
+  RedirectChainInspector,
+  renderRedirectTrace,
+} from './resilience/redirectChainInspector.js';
+import { HttpFramingVerifier, renderFramingReports } from './resilience/httpFramingVerifier.js';
+import { CompressionAuditor, renderCompressionReport } from './resilience/decompressionGuard.js';
+import {
+  NetworkMismatchError,
+  RpcFailoverPool,
+  RpcPoolExhaustedError,
+  parseRpcPool,
+  renderPoolSnapshot,
+} from './resilience/rpcFailoverPool.js';
 
 const VERSION = '0.1.0';
 const DEFAULT_PATH = 'stellar.toml';
@@ -664,6 +699,22 @@ USAGE
                               [--rpc-url <url>] [--format text|json]
                                          Parse a Soroban transaction envelope and
                                          render its authorization call tree
+  stellar-toml-lint trace-redirects --url <url> [--method GET|POST] [--max-hops <n>]
+                              [--origin <origin>] [--authorization] [--format text|json]
+                                         Walk a redirect chain hop by hop and report
+                                         loops, downgrades, CORS drops and hazards
+  stellar-toml-lint audit-http-framing (--url <url> | --file <stellar.toml>)
+                              [--max-header-bytes <n>] [--max-body-bytes <n>] [--format text|json]
+                                         Check raw HTTP/1.1 response framing (RFC 9112):
+                                         Content-Length vs chunked, chunk syntax
+  stellar-toml-lint audit-compression --url <url> [--max-decompressed-bytes <n>]
+                              [--max-ratio <n>] [--format text|json]
+                                         Verify Content-Encoding and guard against
+                                         decompression bombs (stellar.toml cap: 100 KB)
+  stellar-toml-lint rpc-pool [--rpc-pool <url1,url2,...>] [--kind horizon|soroban]
+                              [--network public|testnet|futurenet] [--format text|json]
+                                         Probe a Horizon / Soroban RPC failover pool;
+                                         "rpcPool" in .stellartomlrc.json is the default
   stellar-toml-lint simulate-merge --source <G...> --dest <G...> [--horizon <url>]
                               [--source-snapshot <file>] [--dest-snapshot <file>]
                               [--ledger <n>] [--format text|json]
@@ -672,6 +723,15 @@ USAGE
                                          destination) with their Horizon result codes
                                          and an ordered cleanup plan. Exit 1 when the
                                          account cannot be merged yet
+  stellar-toml-lint simulate-lp-op --xdr <envelope_xdr> --pool-id <id>
+                              [--pool-snapshot <file>] [--horizon <url>]
+                              [--reserve-a <amount>] [--reserve-b <amount>]
+                              [--total-shares <amount>] [--xdr-file <file>]
+                              [--format text|json]
+                                         Simulate LiquidityPoolDepositOp and
+                                         LiquidityPoolWithdrawOp share math against
+                                         pool reserves following CAP-38 rounding, and
+                                         flag price-bound or zero-minimum sandwich risk
   stellar-toml-lint audit-bump-seq --current-seq <n> --bump-to <m> [--envelopes <glob|dir>]
                               [--account <G...>] [--network public|testnet|futurenet|<passphrase>]
                               [--format text|json]
@@ -698,10 +758,41 @@ USAGE
                                          Verify SEP-5 BIP-39 / SLIP-0010 derivation paths
                                          and the official SEP-5 test vectors without
                                          printing private seeds or secret keys
+  stellar-toml-lint verify-sep9 --schema <file.json> [--required <field,...>]
+                              [--strict-unknown] [--format text|json]
+                                         Validate a SEP-9 KYC payload or anchor field
+                                         declaration against the SEP-9 dictionary,
+                                         E.164, ISO 8601, ISO 3166-1 and BCP-47 formats
+  stellar-toml-lint verify-sep9 --export-schema [--fields <field,...>]
+                              [--additional-properties true|false]
+                                         Export the SEP-9 field subset as JSON Schema
+                                         Draft 2020-12
   stellar-toml-lint verify-sep40 --contract-id <C...> --rpc-url <url>
                               [--history <n>] [--now <unix>] [--format text|json]
                                          Validate a SEP-40 Soroban price-oracle contract
                                          spec, simulated price feed, freshness and TWAP
+  stellar-toml-lint verify-sep29 --domain <domain> [--horizon <url>] [--no-info]
+                              [--mock-fixtures <dir>] [--format text|json]
+                                         Check that declared accounts set the SEP-29
+                                         config.memo_required data entry to exactly "1"
+  stellar-toml-lint verify-sep46 --wasm <file.wasm> [--domain <domain>]
+                              [--contract-id <C...>] [--mock-fixtures <dir>] [--format text|json]
+                                         Validate a contract's SEP-46 contractmetav0
+                                         metadata and prove its home_domain ownership
+  stellar-toml-lint verify-sep47 --wasm <file.wasm> [--format text|json]
+                                         Discover and cross-verify SEP-47 interface tags
+                                         against the contract's exported spec
+  stellar-toml-lint verify-sep50 --wasm <file.wasm> [--metadata-url <url>]
+                              [--format text|json]
+                                         Audit a SEP-50 NFT contract interface, standard
+                                         events and token_uri metadata JSON
+  stellar-toml-lint verify-batch-token --wasm <file.wasm> [--format text|json]
+                                         Validate a Soroban multi-token batch-transfer
+                                         interface, payload invariants and event indexing
+  stellar-toml-lint sep48 export --wasm <file.wasm>
+  stellar-toml-lint sep48 diff <old.wasm> <new.wasm> [--format text|json]
+                                         Export contractspecv0 as canonical SEP-48 JSON ABI
+                                         or diff two ABIs; diff exits 1 on breaking changes
   stellar-toml-lint audit-signature-replay --file <path.wasm> [--format text|json]
                                          Detect signature verification that lacks
                                          nonce, domain separation or expiration
@@ -787,6 +878,14 @@ AUDIT COMMANDS
                           Check /transactions_async support and decode result XDR
   audit-core-cfg --core-cfg <stellar-core.cfg> --toml <stellar.toml>
                           Cross-check stellar-core.cfg against stellar.toml
+  audit-path-payment --xdr <envelope_xdr> [--toml <stellar.toml>]
+                          Verify path-payment hops, bounds, issuers and optional snapshots
+  audit-claimables [--xdr <predicate_xdr>] [--sponsor <account>] [--toml <file>]
+                          Find contradictory or expired claim predicates and stuck balances
+  audit-amm-pools --domain <domain> [--usd-price <asset>=<price>]
+                          Audit AMM pool reserves, fee tier, price impact and LP concentration
+  audit-sdex-offers --account <pubkey> [--xdr <envelope_xdr>] [--max-spread-bps <n>]
+                          Check SDEX offer prices, crossed books, dust and spread limits
 
 OPTIONS
   -d, --domain <domain>   Domain serving the file. Enables CORS, content-type and
@@ -1173,6 +1272,7 @@ ${SUPPLY_CHAIN_USAGE}`;
 
 const SUBCOMMANDS = new Set([
   ...COMPLIANCE_COMMANDS,
+  'txrep',
   'audit-reserves',
   'audit-rpc-feestats',
   'audit-horizon-assets',
@@ -1951,69 +2051,6 @@ async function auditMaintenanceCommand(args: string[]): Promise<number> {
   }
 }
 
-const VERIFY_REPRODUCIBLE_USAGE = `stellar-toml-lint verify-reproducible --local <dir> [options]
-
-Compare a local build directory against a reference SHA-256 manifest or an npm
-.tgz tarball. Paths and line endings are normalised; extra, missing and modified
-files plus embedded timestamps, absolute paths and volatile source maps fail.
-
-OPTIONS
-      --local <dir>          Local build directory, e.g. dist (required)
-      --manifest <file>      Reference SHA-256 manifest JSON
-      --tarball <file.tgz>   Reference gzipped npm tarball (alternative to manifest)
-      --json                 Print the structured report as JSON
-`;
-
-/** `stellar-toml-lint verify-reproducible --local <dir> --manifest <manifest.json>` */
-async function verifyReproducibleCommand(args: string[]): Promise<number> {
-  let localDir: string | undefined;
-  let manifestPath: string | undefined;
-  let tarballPath: string | undefined;
-  let json = false;
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i] as string;
-    if (arg === '-h' || arg === '--help') {
-      process.stdout.write(VERIFY_REPRODUCIBLE_USAGE);
-      return 0;
-    } else if (arg === '--local') localDir = requireValue(args, ++i, arg);
-    else if (arg === '--manifest') manifestPath = requireValue(args, ++i, arg);
-    else if (arg === '--tarball') tarballPath = requireValue(args, ++i, arg);
-    else if (arg === '--json') json = true;
-    else {
-      process.stderr.write(`Unknown option ${arg} for verify-reproducible\n`);
-      return 2;
-    }
-  }
-
-  if (localDir === undefined || (manifestPath === undefined && tarballPath === undefined)) {
-    process.stderr.write(VERIFY_REPRODUCIBLE_USAGE);
-    return 2;
-  }
-
-  try {
-    const options: {
-      localDir: string;
-      manifest?: unknown;
-      tarball?: Uint8Array;
-    } = { localDir: resolve(localDir) };
-    if (manifestPath !== undefined) {
-      options.manifest = await readFile(resolve(manifestPath), 'utf8');
-    } else if (tarballPath !== undefined) {
-      options.tarball = new Uint8Array(await readFile(resolve(tarballPath)));
-    }
-    const verifier = new ReproducibleBuildVerifier(options);
-    const report = await verifier.verify();
-    process.stdout.write(
-      json ? `${JSON.stringify(report, null, 2)}\n` : renderReproducibleReport(report),
-    );
-    return report.ok ? 0 : 1;
-  } catch (error) {
-    process.stderr.write(`${message(error)}\n`);
-    return 2;
-  }
-}
-
 const AUDIT_PAGINATION_USAGE = `stellar-toml-lint audit-pagination --url <endpoint> [options]
 
 Walk a paginated SEP-6/SEP-24 /transactions or Horizon endpoint and verify
@@ -2097,6 +2134,69 @@ async function auditPaginationCommand(args: string[]): Promise<number> {
     const report = await verifier.verify(url);
     process.stdout.write(
       json ? `${JSON.stringify(report, null, 2)}\n` : renderPaginationReport(report),
+    );
+    return report.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+const VERIFY_REPRODUCIBLE_USAGE = `stellar-toml-lint verify-reproducible --local <dir> [options]
+
+Compare a local build directory against a reference SHA-256 manifest or an npm
+.tgz tarball. Paths and line endings are normalised; extra, missing and modified
+files plus embedded timestamps, absolute paths and volatile source maps fail.
+
+OPTIONS
+      --local <dir>          Local build directory, e.g. dist (required)
+      --manifest <file>      Reference SHA-256 manifest JSON
+      --tarball <file.tgz>   Reference gzipped npm tarball (alternative to manifest)
+      --json                 Print the structured report as JSON
+`;
+
+/** `stellar-toml-lint verify-reproducible --local <dir> --manifest <manifest.json>` */
+async function verifyReproducibleCommand(args: string[]): Promise<number> {
+  let localDir: string | undefined;
+  let manifestPath: string | undefined;
+  let tarballPath: string | undefined;
+  let json = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '-h' || arg === '--help') {
+      process.stdout.write(VERIFY_REPRODUCIBLE_USAGE);
+      return 0;
+    } else if (arg === '--local') localDir = requireValue(args, ++i, arg);
+    else if (arg === '--manifest') manifestPath = requireValue(args, ++i, arg);
+    else if (arg === '--tarball') tarballPath = requireValue(args, ++i, arg);
+    else if (arg === '--json') json = true;
+    else {
+      process.stderr.write(`Unknown option ${arg} for verify-reproducible\n`);
+      return 2;
+    }
+  }
+
+  if (localDir === undefined || (manifestPath === undefined && tarballPath === undefined)) {
+    process.stderr.write(VERIFY_REPRODUCIBLE_USAGE);
+    return 2;
+  }
+
+  try {
+    const options: {
+      localDir: string;
+      manifest?: unknown;
+      tarball?: Uint8Array;
+    } = { localDir: resolve(localDir) };
+    if (manifestPath !== undefined) {
+      options.manifest = await readFile(resolve(manifestPath), 'utf8');
+    } else if (tarballPath !== undefined) {
+      options.tarball = new Uint8Array(await readFile(resolve(tarballPath)));
+    }
+    const verifier = new ReproducibleBuildVerifier(options);
+    const report = await verifier.verify();
+    process.stdout.write(
+      json ? `${JSON.stringify(report, null, 2)}\n` : renderReproducibleReport(report),
     );
     return report.ok ? 0 : 1;
   } catch (error) {
@@ -2361,6 +2461,94 @@ async function simulateMergeCommand(args: string[]): Promise<number> {
     });
     process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : renderMergeReport(report));
     return report.mergeable ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+async function simulateLpOpCommand(args: string[]): Promise<number> {
+  let envelope: string | undefined;
+  let envelopeFile: string | undefined;
+  let poolId: string | undefined;
+  let snapshotPath: string | undefined;
+  let horizon: string | undefined;
+  let reserveA: string | undefined;
+  let reserveB: string | undefined;
+  let totalShares: string | undefined;
+  let json = false;
+  try {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--xdr') envelope = requireValue(args, ++i, arg);
+      else if (arg === '--xdr-file' || arg === '--file')
+        envelopeFile = requireValue(args, ++i, arg);
+      else if (arg === '--pool-id') poolId = requireValue(args, ++i, arg);
+      else if (arg === '--pool-snapshot') snapshotPath = requireValue(args, ++i, arg);
+      else if (arg === '--horizon') horizon = requireValue(args, ++i, arg);
+      else if (arg === '--reserve-a') reserveA = requireValue(args, ++i, arg);
+      else if (arg === '--reserve-b') reserveB = requireValue(args, ++i, arg);
+      else if (arg === '--total-shares') totalShares = requireValue(args, ++i, arg);
+      else if (arg === '--json') json = true;
+      else if (arg === '--format') {
+        const format = requireValue(args, ++i, arg);
+        if (format !== 'text' && format !== 'json') {
+          process.stderr.write(`Unknown format ${format} for simulate-lp-op\n`);
+          return 2;
+        }
+        json = format === 'json';
+      } else {
+        process.stderr.write(`Unknown option ${arg} for simulate-lp-op\n`);
+        return 2;
+      }
+    }
+
+    if ((envelope === undefined && envelopeFile === undefined) || poolId === undefined) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint simulate-lp-op --xdr <envelope_xdr> --pool-id <id> [--pool-snapshot <file>] [--horizon <url>] [--reserve-a <amount>] [--reserve-b <amount>] [--total-shares <amount>] [--xdr-file <file>] [--format text|json]\n',
+      );
+      return 2;
+    }
+    if (!/^[0-9a-f]{64}$/i.test(poolId)) {
+      process.stderr.write(`${poolId} is not a valid 64-character hex liquidity pool id\n`);
+      return 2;
+    }
+
+    const directProvided = [reserveA, reserveB, totalShares].filter(
+      (value) => value !== undefined,
+    ).length;
+    if (directProvided > 0 && directProvided < 3) {
+      process.stderr.write(
+        '--reserve-a, --reserve-b and --total-shares must be supplied together\n',
+      );
+      return 2;
+    }
+
+    if (envelope === undefined && envelopeFile !== undefined) {
+      envelope = (await readFile(resolve(envelopeFile), 'utf8')).trim();
+    }
+    let pool: AmmPoolStateInput | undefined;
+    if (snapshotPath !== undefined) {
+      const raw: unknown = JSON.parse(await readFile(resolve(snapshotPath), 'utf8'));
+      pool = parsePoolSnapshot(raw, poolId);
+    } else if (directProvided === 3) {
+      pool = {
+        liquidityPoolId: poolId,
+        reserveA: parseAmount(reserveA as string, 'reserveA'),
+        reserveB: parseAmount(reserveB as string, 'reserveB'),
+        totalPoolShares: parseAmount(totalShares as string, 'totalPoolShares'),
+      };
+    }
+
+    const simulator = new AmmDepositWithdrawSimulator(
+      horizon !== undefined ? { horizonUrl: horizon } : {},
+    );
+    const report =
+      pool !== undefined
+        ? simulator.simulate({ envelopeXdr: envelope as string, pool, poolId })
+        : await simulator.run({ envelopeXdr: envelope as string, poolId });
+    process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : renderAmmReport(report));
+    return report.ok ? 0 : 1;
   } catch (error) {
     process.stderr.write(`${message(error)}\n`);
     return 2;
@@ -4656,6 +4844,83 @@ function resolveNetworkArg(value: string | undefined): string {
   return value === undefined ? NAMED_NETWORKS.public! : (NAMED_NETWORKS[value] ?? value);
 }
 
+async function verifySep9Command(args: string[]): Promise<number> {
+  let schemaPath: string | undefined;
+  let format: 'text' | 'json' = 'text';
+  let exportSchema = false;
+  let allowUnknown = true;
+  let additionalProperties = true;
+  let required: string[] = [];
+  let fields: string[] | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '--schema') schemaPath = requireValue(args, ++i, arg);
+    else if (arg === '--format') {
+      const value = requireValue(args, ++i, arg);
+      if (value !== 'text' && value !== 'json') {
+        process.stderr.write(`Unknown format ${value} for verify-sep9\n`);
+        return 2;
+      }
+      format = value;
+    } else if (arg === '--json') format = 'json';
+    else if (arg === '--export-schema' || arg === '--json-schema') exportSchema = true;
+    else if (arg === '--strict-unknown') allowUnknown = false;
+    else if (arg === '--additional-properties') {
+      const value = requireValue(args, ++i, arg);
+      if (value !== 'true' && value !== 'false') {
+        process.stderr.write('--additional-properties expects true or false\n');
+        return 2;
+      }
+      additionalProperties = value === 'true';
+    } else if (arg === '--required') {
+      required = requireValue(args, ++i, arg)
+        .split(',')
+        .map((field) => field.trim())
+        .filter((field) => field.length > 0);
+    } else if (arg === '--fields') {
+      fields = requireValue(args, ++i, arg)
+        .split(',')
+        .map((field) => field.trim())
+        .filter((field) => field.length > 0);
+    } else {
+      process.stderr.write(`Unknown option ${arg} for verify-sep9\n`);
+      return 2;
+    }
+  }
+
+  try {
+    if (exportSchema) {
+      const schema = buildSep9JsonSchema({
+        ...(fields === undefined ? {} : { fields }),
+        ...(required.length === 0 ? {} : { required }),
+        additionalProperties,
+      });
+      process.stdout.write(`${JSON.stringify(schema, null, 2)}\n`);
+      return 0;
+    }
+    if (schemaPath === undefined) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint verify-sep9 --schema <file.json> [--required <field,...>] [--strict-unknown] [--format text|json]\n',
+      );
+      return 2;
+    }
+    const raw = await readFile(resolve(schemaPath), 'utf8');
+    const input: unknown = JSON.parse(raw);
+    const report = new Sep9FieldValidator().validate(input, {
+      required,
+      allowUnknown,
+    });
+    process.stdout.write(
+      format === 'json' ? `${JSON.stringify(report, null, 2)}\n` : renderSep9Report(report),
+    );
+    return report.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
 /** `stellar-toml-lint verify-sep5 --path "m/44'/148'/0'" [--self-test]` */
 async function verifySep5Command(args: string[]): Promise<number> {
   let path: string | undefined;
@@ -4965,6 +5230,268 @@ async function auditPreAuthCommand(args: string[]): Promise<number> {
   }
 }
 
+/** `stellar-toml-lint verify-sep29 --domain <domain>` */
+async function verifySep29Command(args: string[]): Promise<number> {
+  let domain: string | undefined;
+  let horizonUrl: string | undefined;
+  let mockFixtures: string | undefined;
+  let checkTransferServers = true;
+  let format = 'text';
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '--domain') domain = requireValue(args, ++i, arg);
+    else if (arg === '--horizon') horizonUrl = requireValue(args, ++i, arg);
+    else if (arg === '--mock-fixtures') mockFixtures = requireValue(args, ++i, arg);
+    else if (arg === '--no-info') checkTransferServers = false;
+    else if (arg === '--format') format = requireValue(args, ++i, arg);
+    else {
+      process.stderr.write(`Unknown option ${arg} for verify-sep29\n`);
+      return 2;
+    }
+  }
+  if (domain === undefined || (format !== 'text' && format !== 'json')) {
+    process.stderr.write(
+      'Usage: stellar-toml-lint verify-sep29 --domain <domain> [--horizon <url>] [--no-info] [--mock-fixtures <dir>] [--format text|json]\n',
+    );
+    return 2;
+  }
+
+  try {
+    const fetchImpl = mockFixtures === undefined ? fetch : createFixtureFetch(mockFixtures);
+    const result = await verifySep29Domain(domain, fetchImpl, {
+      checkTransferServers,
+      ...(horizonUrl === undefined ? {} : { horizonUrl }),
+    });
+    process.stdout.write(
+      format === 'json' ? `${JSON.stringify(result, null, 2)}\n` : renderSep29Report(result),
+    );
+    return result.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/** `stellar-toml-lint verify-sep46 --wasm <file.wasm> [--domain <domain>] [--contract-id <C...>]` */
+async function verifySep46Command(args: string[]): Promise<number> {
+  let wasmPath: string | undefined;
+  let domain: string | undefined;
+  let contractId: string | undefined;
+  let mockFixtures: string | undefined;
+  let format = 'text';
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '--wasm') wasmPath = requireValue(args, ++i, arg);
+    else if (arg === '--domain') domain = requireValue(args, ++i, arg);
+    else if (arg === '--contract-id') contractId = requireValue(args, ++i, arg);
+    else if (arg === '--mock-fixtures') mockFixtures = requireValue(args, ++i, arg);
+    else if (arg === '--format') format = requireValue(args, ++i, arg);
+    else {
+      process.stderr.write(`Unknown option ${arg} for verify-sep46\n`);
+      return 2;
+    }
+  }
+  if (
+    wasmPath === undefined ||
+    (format !== 'text' && format !== 'json') ||
+    (contractId !== undefined && !/^C[A-Z2-7]{55}$/.test(contractId))
+  ) {
+    process.stderr.write(
+      'Usage: stellar-toml-lint verify-sep46 --wasm <file.wasm> [--domain <domain>] [--contract-id <C...>] [--mock-fixtures <dir>] [--format text|json]\n',
+    );
+    return 2;
+  }
+
+  try {
+    const wasm = await readFile(resolve(wasmPath));
+    const fetchImpl = mockFixtures === undefined ? fetch : createFixtureFetch(mockFixtures);
+    const result = await validateSep46ContractMeta(wasm, fetchImpl, {
+      ...(domain === undefined ? {} : { domain }),
+      ...(contractId === undefined ? {} : { contractId }),
+    });
+    process.stdout.write(
+      format === 'json' ? `${JSON.stringify(result, null, 2)}\n` : renderSep46Report(result),
+    );
+    return result.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/** `stellar-toml-lint verify-sep47 --wasm <file.wasm> [--format text|json]` */
+async function verifySep47Command(args: string[]): Promise<number> {
+  let wasmPath: string | undefined;
+  let format = 'text';
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '--wasm') wasmPath = requireValue(args, ++i, arg);
+    else if (arg === '--format') format = requireValue(args, ++i, arg);
+    else {
+      process.stderr.write(`Unknown option ${arg} for verify-sep47\n`);
+      return 2;
+    }
+  }
+  if (wasmPath === undefined || (format !== 'text' && format !== 'json')) {
+    process.stderr.write(
+      'Usage: stellar-toml-lint verify-sep47 --wasm <file.wasm> [--format text|json]\n',
+    );
+    return 2;
+  }
+  try {
+    const wasm = await readFile(resolve(wasmPath));
+    const result = verifySep47(wasm);
+    process.stdout.write(
+      format === 'json' ? `${JSON.stringify(result, null, 2)}\n` : renderSep47Report(result),
+    );
+    return result.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/** `stellar-toml-lint sep48 export --wasm <file.wasm>` / `sep48 diff <old.wasm> <new.wasm>` */
+async function sep48Command(args: string[]): Promise<number> {
+  const sub = args[0];
+  let wasmPath: string | undefined;
+  let format = 'text';
+  const positional: string[] = [];
+  for (let i = 1; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '--wasm') wasmPath = requireValue(args, ++i, arg);
+    else if (arg === '--format') format = requireValue(args, ++i, arg);
+    else if (arg.startsWith('-')) {
+      process.stderr.write(`Unknown option ${arg} for sep48\n`);
+      return 2;
+    } else {
+      positional.push(arg);
+    }
+  }
+  if (format !== 'text' && format !== 'json') {
+    process.stderr.write(`Unknown format ${format} for sep48\n`);
+    return 2;
+  }
+  const comparator = new Sep48AbiComparator();
+  if (sub === 'export') {
+    if (wasmPath === undefined || positional.length > 0) {
+      process.stderr.write('Usage: stellar-toml-lint sep48 export --wasm <file.wasm>\n');
+      return 2;
+    }
+    try {
+      const wasm = await readFile(resolve(wasmPath));
+      const result = comparator.exportAbi(wasm);
+      if (result.error !== undefined || result.json === undefined) {
+        process.stderr.write(`${result.error ?? 'could not export ABI'}\n`);
+        return 2;
+      }
+      process.stdout.write(`${result.json}\n`);
+      return 0;
+    } catch (error) {
+      process.stderr.write(`${message(error)}\n`);
+      return 2;
+    }
+  }
+  if (sub === 'diff') {
+    if (wasmPath !== undefined || positional.length !== 2) {
+      process.stderr.write('Usage: stellar-toml-lint sep48 diff <old.wasm> <new.wasm>\n');
+      return 2;
+    }
+    try {
+      const oldWasm = await readFile(resolve(positional[0] as string));
+      const newWasm = await readFile(resolve(positional[1] as string));
+      const result = comparator.compareWasm(oldWasm, newWasm);
+      if (result.error !== undefined || result.diff === undefined) {
+        process.stderr.write(`${result.error ?? 'could not diff ABIs'}\n`);
+        return 2;
+      }
+      process.stdout.write(
+        format === 'json'
+          ? `${JSON.stringify(result.diff, null, 2)}\n`
+          : renderSep48Diff(result.diff),
+      );
+      return result.diff.compatible ? 0 : 1;
+    } catch (error) {
+      process.stderr.write(`${message(error)}\n`);
+      return 2;
+    }
+  }
+  process.stderr.write(
+    'Usage: stellar-toml-lint sep48 <export --wasm <file.wasm> | diff <old.wasm> <new.wasm>> [--format text|json]\n',
+  );
+  return 2;
+}
+
+/** `stellar-toml-lint verify-sep50 --wasm <file.wasm> [--metadata-url <url>]` */
+async function verifySep50Command(args: string[]): Promise<number> {
+  let wasmPath: string | undefined;
+  let metadataUrl: string | undefined;
+  let format = 'text';
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '--wasm') wasmPath = requireValue(args, ++i, arg);
+    else if (arg === '--metadata-url') metadataUrl = requireValue(args, ++i, arg);
+    else if (arg === '--format') format = requireValue(args, ++i, arg);
+    else {
+      process.stderr.write(`Unknown option ${arg} for verify-sep50\n`);
+      return 2;
+    }
+  }
+  if (wasmPath === undefined || (format !== 'text' && format !== 'json')) {
+    process.stderr.write(
+      'Usage: stellar-toml-lint verify-sep50 --wasm <file.wasm> [--metadata-url <url>] [--format text|json]\n',
+    );
+    return 2;
+  }
+  try {
+    const wasm = await readFile(resolve(wasmPath));
+    const result = await auditSep50Nft(wasm, fetch, {
+      ...(metadataUrl === undefined ? {} : { metadataUrl }),
+    });
+    process.stdout.write(
+      format === 'json' ? `${JSON.stringify(result, null, 2)}\n` : renderSep50Report(result),
+    );
+    return result.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/** `stellar-toml-lint verify-batch-token --wasm <file.wasm> [--format text|json]` */
+async function verifyBatchTokenCommand(args: string[]): Promise<number> {
+  let wasmPath: string | undefined;
+  let format = 'text';
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === '--wasm') wasmPath = requireValue(args, ++i, arg);
+    else if (arg === '--format') format = requireValue(args, ++i, arg);
+    else {
+      process.stderr.write(`Unknown option ${arg} for verify-batch-token\n`);
+      return 2;
+    }
+  }
+  if (wasmPath === undefined || (format !== 'text' && format !== 'json')) {
+    process.stderr.write(
+      'Usage: stellar-toml-lint verify-batch-token --wasm <file.wasm> [--format text|json]\n',
+    );
+    return 2;
+  }
+  try {
+    const wasm = await readFile(resolve(wasmPath));
+    const result = auditMultiTokenBatch(wasm);
+    process.stdout.write(
+      format === 'json'
+        ? `${JSON.stringify(result, null, 2)}\n`
+        : renderMultiTokenBatchReport(result),
+    );
+    return result.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
 /** `stellar-toml-lint verify-sep40 --contract-id <C...> --rpc-url <url>` */
 async function verifySep40Command(args: string[]): Promise<number> {
   let contractId: string | undefined;
@@ -5050,7 +5577,54 @@ function fixtureFeedWithNow(feed: Sep40FeedSnapshot, now: number | undefined): S
   return now === undefined ? feed : { ...feed, now };
 }
 
+async function runTxrepCli(argv: string[]): Promise<number> {
+  const [command, ...args] = argv;
+  const values = new Map<string, string>();
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg !== '--xdr' && arg !== '--file' && arg !== '--toml' && arg !== '--network') {
+      throw new Error(`Unknown option "${arg}".`);
+    }
+    const value = args[++i];
+    if (!value) throw new Error(`${arg} expects a value.`);
+    values.set(arg, value);
+  }
+  const engine = new Sep11TxrepEngine(
+    values.has('--network') ? { networkPassphrase: values.get('--network') } : {},
+  );
+  if (command === 'encode') {
+    const xdrInput = values.get('--xdr');
+    if (!xdrInput) throw new Error('txrep encode requires --xdr <b64>.');
+    process.stdout.write(engine.encodeXdr(xdrInput));
+    return 0;
+  }
+  if (command === 'verify') {
+    const file = values.get('--file');
+    if (!file) throw new Error('txrep verify requires --file <tx.txt>.');
+    const txrep = await readFile(file, 'utf8');
+    if (values.has('--toml')) {
+      const tomlPath = values.get('--toml') as string;
+      const toml = parseToml(await readFile(tomlPath, 'utf8')) as Record<string, unknown>;
+      const report = engine.validateAgainstToml(txrep, toml);
+      process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+      return report.ok ? 0 : 1;
+    }
+    const report = engine.verify(txrep);
+    process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+    return report.ok ? 0 : 1;
+  }
+  throw new Error(`Unknown txrep subcommand "${String(command)}".`);
+}
+
 async function main(argv: string[]): Promise<number> {
+  if (argv[0] === 'txrep') {
+    try {
+      return await runTxrepCli(argv.slice(1));
+    } catch (error) {
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      return 2;
+    }
+  }
   if (argv[0] === '--mcp') {
     const { StellarTomlMcpServer } = await import('./mcp/server.js');
     const server = new StellarTomlMcpServer();
@@ -5134,20 +5708,32 @@ async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'score-diversity') return scoreDiversityCommand(argv.slice(1));
   if (argv[0] === 'trace-scp') return traceScpCommand(argv.slice(1));
   if (argv[0] === 'audit-wasm-simd') return auditWasmSimd(argv.slice(1));
-  if (argv[0] === 'verify-reproducible') return verifyReproducibleCommand(argv.slice(1));
   if (argv[0] === 'audit-pagination') return auditPaginationCommand(argv.slice(1));
+  if (argv[0] === 'verify-reproducible') return verifyReproducibleCommand(argv.slice(1));
   if (argv[0] === 'audit-maintenance') return auditMaintenanceCommand(argv.slice(1));
   if (argv[0] === 'audit-bun-compat') return auditBunCompatCommand(argv.slice(1));
   if (argv[0] === 'forensics') return forensicsCommand(argv.slice(1));
   if (argv[0] === 'aggregate-private') return aggregatePrivateCommand(argv.slice(1));
   if (argv[0] === 'audit-wasm-memory') return auditWasmMemory(argv.slice(1));
   if (argv[0] === 'auth-tree') return authTreeCommand(argv.slice(1));
+  if (argv[0] === 'trace-redirects') return traceRedirectsCommand(argv.slice(1));
+  if (argv[0] === 'audit-http-framing') return auditHttpFramingCommand(argv.slice(1));
+  if (argv[0] === 'audit-compression') return auditCompressionCommand(argv.slice(1));
+  if (argv[0] === 'rpc-pool') return rpcPoolCommand(argv.slice(1));
   if (argv[0] === 'simulate-merge') return simulateMergeCommand(argv.slice(1));
+  if (argv[0] === 'simulate-lp-op') return simulateLpOpCommand(argv.slice(1));
   if (argv[0] === 'audit-bump-seq') return auditBumpSeqCommand(argv.slice(1));
   if (argv[0] === 'verify-htlc') return verifyHtlcCommand(argv.slice(1));
   if (argv[0] === 'audit-preauth') return auditPreAuthCommand(argv.slice(1));
   if (argv[0] === 'verify-sep5') return verifySep5Command(argv.slice(1));
+  if (argv[0] === 'verify-sep9') return verifySep9Command(argv.slice(1));
   if (argv[0] === 'verify-sep40') return verifySep40Command(argv.slice(1));
+  if (argv[0] === 'verify-sep29') return verifySep29Command(argv.slice(1));
+  if (argv[0] === 'verify-sep46') return verifySep46Command(argv.slice(1));
+  if (argv[0] === 'verify-sep47') return verifySep47Command(argv.slice(1));
+  if (argv[0] === 'verify-sep50') return verifySep50Command(argv.slice(1));
+  if (argv[0] === 'verify-batch-token') return verifyBatchTokenCommand(argv.slice(1));
+  if (argv[0] === 'sep48') return sep48Command(argv.slice(1));
   if (argv[0] === 'audit-signature-replay' || argv[0] === '--audit-signature-replay') {
     return auditSignatureReplayCommand(argv.slice(1));
   }
@@ -8879,6 +9465,268 @@ async function verifyDeepLinksCommand(args: string[]): Promise<number> {
   }
 
   return result.valid ? 0 : 1;
+}
+
+/** Parses a positive integer flag value for the resilience commands. */
+function positiveIntFlag(value: string, flag: string): number {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new Error(`${flag} expects a positive integer.`);
+  }
+  return parsed;
+}
+
+/** Shared `--format text|json` / `--json` handling for the resilience commands. */
+function wantsJson(args: string[], index: number, command: string): boolean {
+  const arg = args[index] as string;
+  if (arg === '--json') return true;
+  const format = requireValue(args, index + 1, arg);
+  if (format !== 'text' && format !== 'json') {
+    throw new Error(`Unknown format ${format} for ${command}.`);
+  }
+  return format === 'json';
+}
+
+/** `stellar-toml-lint trace-redirects --url <url> [--method GET|POST] [--max-hops <n>]` */
+async function traceRedirectsCommand(args: string[]): Promise<number> {
+  try {
+    let url: string | undefined;
+    let method: string | undefined;
+    let origin: string | undefined;
+    let maxHops: number | undefined;
+    let timeoutMs: number | undefined;
+    let credentialed = false;
+    let json = false;
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--url') url = requireValue(args, ++i, arg);
+      else if (arg === '--method') method = requireValue(args, ++i, arg);
+      else if (arg === '--origin') origin = requireValue(args, ++i, arg);
+      else if (arg === '--max-hops') maxHops = positiveIntFlag(requireValue(args, ++i, arg), arg);
+      else if (arg === '--timeout') timeoutMs = positiveIntFlag(requireValue(args, ++i, arg), arg);
+      else if (arg === '--authorization') credentialed = true;
+      else if (arg === '--json' || arg === '--format') {
+        json = wantsJson(args, i, 'trace-redirects');
+        if (arg === '--format') i++;
+      } else {
+        process.stderr.write(`Unknown option ${arg} for trace-redirects\n`);
+        return 2;
+      }
+    }
+    if (url === undefined) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint trace-redirects --url <url> [--method GET|POST] [--max-hops <n>] [--origin <origin>] [--authorization] [--timeout <ms>] [--format text|json]\n',
+      );
+      return 2;
+    }
+    const report = await new RedirectChainInspector({
+      ...(method !== undefined ? { method } : {}),
+      ...(origin !== undefined ? { origin } : {}),
+      ...(maxHops !== undefined ? { maxHops } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      credentialed,
+    }).inspect(url);
+    process.stdout.write(
+      json ? `${JSON.stringify(report, null, 2)}\n` : renderRedirectTrace(report),
+    );
+    return report.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/** `stellar-toml-lint audit-http-framing --url <url> | --file <stellar.toml>` */
+async function auditHttpFramingCommand(args: string[]): Promise<number> {
+  try {
+    let url: string | undefined;
+    let file: string | undefined;
+    let maxHeaderBytes: number | undefined;
+    let maxBodyBytes: number | undefined;
+    let timeoutMs: number | undefined;
+    let json = false;
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--url') url = requireValue(args, ++i, arg);
+      else if (arg === '--file') file = requireValue(args, ++i, arg);
+      else if (arg === '--max-header-bytes') {
+        maxHeaderBytes = positiveIntFlag(requireValue(args, ++i, arg), arg);
+      } else if (arg === '--max-body-bytes') {
+        maxBodyBytes = positiveIntFlag(requireValue(args, ++i, arg), arg);
+      } else if (arg === '--timeout')
+        timeoutMs = positiveIntFlag(requireValue(args, ++i, arg), arg);
+      else if (arg === '--json' || arg === '--format') {
+        json = wantsJson(args, i, 'audit-http-framing');
+        if (arg === '--format') i++;
+      } else {
+        process.stderr.write(`Unknown option ${arg} for audit-http-framing\n`);
+        return 2;
+      }
+    }
+    if ((url === undefined) === (file === undefined)) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint audit-http-framing (--url <url> | --file <stellar.toml>) [--max-header-bytes <n>] [--max-body-bytes <n>] [--timeout <ms>] [--format text|json]\n',
+      );
+      return 2;
+    }
+    const verifier = new HttpFramingVerifier({
+      limits: {
+        ...(maxHeaderBytes !== undefined ? { maxHeaderBytes } : {}),
+        ...(maxBodyBytes !== undefined ? { maxBodyBytes } : {}),
+      },
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    });
+    const reports =
+      url !== undefined
+        ? [await verifier.audit(url)]
+        : await verifier.auditToml(await readFile(resolve(file as string), 'utf8'));
+    process.stdout.write(
+      json ? `${JSON.stringify(reports, null, 2)}\n` : renderFramingReports(reports),
+    );
+    return reports.every((report) => report.ok) ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/** `stellar-toml-lint audit-compression --url <url> [--max-decompressed-bytes <n>]` */
+async function auditCompressionCommand(args: string[]): Promise<number> {
+  try {
+    let url: string | undefined;
+    let maxDecompressedBytes: number | undefined;
+    let maxRatio: number | undefined;
+    let timeoutMs: number | undefined;
+    let json = false;
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--url') url = requireValue(args, ++i, arg);
+      else if (arg === '--max-decompressed-bytes') {
+        maxDecompressedBytes = positiveIntFlag(requireValue(args, ++i, arg), arg);
+      } else if (arg === '--max-ratio') {
+        maxRatio = positiveIntFlag(requireValue(args, ++i, arg), arg);
+      } else if (arg === '--timeout')
+        timeoutMs = positiveIntFlag(requireValue(args, ++i, arg), arg);
+      else if (arg === '--json' || arg === '--format') {
+        json = wantsJson(args, i, 'audit-compression');
+        if (arg === '--format') i++;
+      } else {
+        process.stderr.write(`Unknown option ${arg} for audit-compression\n`);
+        return 2;
+      }
+    }
+    if (url === undefined) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint audit-compression --url <url> [--max-decompressed-bytes <n>] [--max-ratio <n>] [--timeout <ms>] [--format text|json]\n',
+      );
+      return 2;
+    }
+    const report = await new CompressionAuditor({
+      ...(maxDecompressedBytes !== undefined ? { maxDecompressedBytes } : {}),
+      ...(maxRatio !== undefined ? { maxRatio } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    }).audit(url);
+    process.stdout.write(
+      json ? `${JSON.stringify(report, null, 2)}\n` : renderCompressionReport(report),
+    );
+    return report.ok ? 0 : 1;
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
+}
+
+/** `stellar-toml-lint rpc-pool [--rpc-pool <url1,url2,...>] [--kind horizon|soroban]` */
+async function rpcPoolCommand(args: string[]): Promise<number> {
+  try {
+    let spec: string | undefined;
+    let kind: 'horizon' | 'soroban' = 'horizon';
+    let network: string | undefined;
+    let path: string | undefined;
+    let timeoutMs: number | undefined;
+    let json = false;
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === '--rpc-pool') spec = requireValue(args, ++i, arg);
+      else if (arg === '--kind') {
+        const value = requireValue(args, ++i, arg);
+        if (value !== 'horizon' && value !== 'soroban') {
+          process.stderr.write(`Unknown kind ${value} for rpc-pool\n`);
+          return 2;
+        }
+        kind = value;
+      } else if (arg === '--network') network = requireValue(args, ++i, arg);
+      else if (arg === '--path') path = requireValue(args, ++i, arg);
+      else if (arg === '--timeout') timeoutMs = positiveIntFlag(requireValue(args, ++i, arg), arg);
+      else if (arg === '--json' || arg === '--format') {
+        json = wantsJson(args, i, 'rpc-pool');
+        if (arg === '--format') i++;
+      } else {
+        process.stderr.write(`Unknown option ${arg} for rpc-pool\n`);
+        return 2;
+      }
+    }
+
+    // The flag wins; otherwise the pool comes from the nearest .stellartomlrc.json.
+    const endpoints =
+      spec !== undefined ? parseRpcPool(spec) : (await loadConfig(process.cwd())).rpcPool;
+    if (endpoints === undefined) {
+      process.stderr.write(
+        'Usage: stellar-toml-lint rpc-pool --rpc-pool <url1,url2,...> [--kind horizon|soroban] [--network public|testnet|futurenet|<passphrase>] [--path <path>] [--timeout <ms>] [--format text|json]\n' +
+          'No pool given: pass --rpc-pool or set "rpcPool" in .stellartomlrc.json.\n',
+      );
+      return 2;
+    }
+
+    const pool = new RpcFailoverPool({
+      endpoints,
+      kind,
+      ...(network !== undefined ? { network } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    });
+    try {
+      const parity = await pool.verifyParity();
+      const response =
+        kind === 'horizon'
+          ? await pool.request(path ?? '/')
+          : await pool.request(path ?? '', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getHealth' }),
+            });
+      const snapshot = pool.snapshot();
+      if (json) {
+        process.stdout.write(
+          `${JSON.stringify(
+            {
+              passphrase: parity.passphrase,
+              servedBy: response.endpoint,
+              status: response.status,
+              latencyMs: response.latencyMs,
+              members: parity.members,
+              snapshot,
+            },
+            null,
+            2,
+          )}\n`,
+        );
+      } else {
+        process.stdout.write(
+          `Network: ${parity.passphrase ?? '(not verified)'}\nServed by ${response.endpoint}: HTTP ${response.status} in ${response.latencyMs}ms\n${renderPoolSnapshot(snapshot)}`,
+        );
+      }
+      return response.ok ? 0 : 1;
+    } catch (error) {
+      if (error instanceof NetworkMismatchError || error instanceof RpcPoolExhaustedError) {
+        process.stderr.write(`${error.name}: ${error.message}\n`);
+        return 1;
+      }
+      throw error;
+    }
+  } catch (error) {
+    process.stderr.write(`${message(error)}\n`);
+    return 2;
+  }
 }
 
 async function initCommand(args: string[]): Promise<number> {
