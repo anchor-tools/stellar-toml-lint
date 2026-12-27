@@ -98,7 +98,7 @@
     "@vitest/coverage-v8": "^5.1.2",
     "@yao-pkg/pkg": "^6.26.3",
     "esbuild": "^0.28.2",
-    "eslint": "^10.16.0",
+    "eslint": "^10.17.0",
     "fake-indexeddb": "^6.2.9",
     "prettier": "^3.10.3",
     "semantic-release": "^26.0.2",
